@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -86,11 +87,36 @@ int FloorModInt( int a, int m )
 	return r < 0 ? r + m : r;
 }
 
+// Mapa s shaderji. Razvojna gradnja jih bere iz izvorne mape (BUMPER_SHADER_DIR), da
+// sprememba .frag ne potrebuje ponovne gradnje. Izdajna gradnja
+// (-DP6_SHADERS_IN_BUNDLE=ON, scripts/make_release.sh) jih kopira v
+// Contents/Resources bundla in jih bere od tam, ker uporabnikov Mac te izvorne
+// mape nima: pot do bundla da dladdr na naslovu te funkcije
+// (.../Bumper.bundle/Contents/MacOS/Bumper -> .../Bumper.bundle/Contents/Resources).
+std::string ShaderDir()
+{
+#ifdef P6_SHADERS_IN_BUNDLE
+	Dl_info info{};
+	if( dladdr( reinterpret_cast< const void* >( &ShaderDir ), &info ) == 0 || info.dli_fname == nullptr )
+		return std::string();
+	const std::string binary   = info.dli_fname;
+	const size_t      macosDir = binary.rfind( "/MacOS/" );
+	if( macosDir == std::string::npos )
+		return std::string();
+	return binary.substr( 0, macosDir ) + "/Resources";
+#else
+	return BUMPER_SHADER_DIR;
+#endif
+}
+
 std::string LoadShaderFile( const char* filename )
 {
 	std::ostringstream path;
-	path << BUMPER_SHADER_DIR << "/" << filename;
+	path << ShaderDir() << "/" << filename;
 	std::ifstream      file( path.str() );
+	// Glasno: brez tega se manjkajoca datoteka pokaze le kot neuspel prevod.
+	if( !file )
+		FFGLLog::LogToHost( ( "Bumper: shader file NOT readable: " + path.str() ).c_str() );
 	std::ostringstream contents;
 	contents << file.rdbuf();
 	return contents.str();

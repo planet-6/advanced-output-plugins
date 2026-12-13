@@ -39,17 +39,50 @@ compositions are unaffected by names: Resolume stores a plugin by its
 
 ---
 
-## Requirements
+## Download and use
+
+Ready-made plugins are on
+**[GitHub Releases](https://github.com/planet-6/advanced-output-plugins/releases/latest)**:
+one zip with all eleven bundles (universal, Apple Silicon and Intel, macOS 11+)
+and the Sequence Editor. Needs **Resolume Arena 7** with Advanced Output
+(Avenue has none) and, for the editor only, **Python 3.9+**
+(`xcode-select --install` provides it).
+
+1. Quit Resolume Arena.
+2. Download `P6-AdvancedOutput-<version>-macOS.zip`, unzip it and double-click
+   **`Install.command`**. It copies the bundles into
+   `~/Documents/Resolume Arena/Extra Effects` (the folder Arena scans), moves
+   older copies to the Trash (or to Replaced Plugins if the Trash is not writable), removes the download quarantine and checks the
+   signatures.
+3. Start Arena. The effects are under *Planet 6* in the effects browser, the
+   blends in every Blend Mode dropdown.
+4. For the editor, move the `SequenceEditor` folder somewhere permanent and
+   double-click `Start Sequence Editor.command` in it.
+
+The bundles are ad-hoc signed, **not notarized**, so macOS blocks a downloaded
+copy until its quarantine flag is removed. `Install.command` does that, but it
+is not signed either: if macOS refuses to open it, use *System Settings >
+Privacy & Security > Open Anyway* (on macOS 14 and older right-click > *Open*
+also works), and allow Terminal access to Documents if asked. By hand instead:
+`xattr -dr com.apple.quarantine` on the unzipped folder, then copy
+`Plugins/*.bundle` into `~/Documents/Resolume Arena/Extra Effects`. The zip's
+`INSTALL.txt` has the details and how to uninstall.
+
+---
+
+## Build from source and develop
+
+### Requirements
 
 - **macOS.** The plugins build a `.bundle` and are macOS-only by design; each
   `CMakeLists.txt` fails fast on anything else.
-- **Xcode Command Line Tools** — `xcode-select --install`
-- **CMake 3.21+** — `brew install cmake`
+- **Xcode Command Line Tools**: `xcode-select --install`
+- **CMake 3.21+**: `brew install cmake`
 - **Resolume Arena** (Avenue has no Advanced Output, so the plugins would have
   nothing to read)
-- **Python 3** — only for the Sequence Editor's local server
+- **Python 3**: only for the Sequence Editor's local server
 
-## Building
+### Building
 
 Clone with submodules. The FFGL SDK and tinyxml2 come in that way, and a clone
 without them will not configure:
@@ -86,15 +119,40 @@ done
 Every plugin builds **Release** (`-O3`) when no build type is given;
 `-DCMAKE_BUILD_TYPE=Debug` still wins.
 
-Wiper and Delayer carry offscreen test suites:
-`Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`.
-
 `install_dev` **symlinks** the built bundle into
 `~/Documents/Resolume/Extra Effects/` rather than copying it, so the next build
-is live without reinstalling. In Resolume: *Preferences → Video I/O/Effects →
-rescan effects*, or restart Arena.
+is live without reinstalling. Arena does not scan that folder by default: add
+it once to the plugin folders in Arena's Preferences. Then *Preferences →
+Video I/O/Effects → rescan effects*, or restart Arena.
 
-Shaders are read **from disk at load time**, not embedded. Editing a `.frag`
+### Tests and tools
+
+- `Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`: offscreen unit
+  test suites.
+- `tools/bench_slices/bench.sh <Plugin>`: offscreen bench (wall time per frame,
+  CPU, memory) on a synthetic ~200-slice wall in a fake `HOME`;
+  `tools/bench_slices/diff_vs.sh <Plugin> <other checkout>` compares the
+  output pixel for pixel against another copy of the repo.
+- `tools/bundle_smoke/bundle_smoke.sh <bundle>...`: loads built bundles the
+  way Arena does (`dlopen`, `plugMain`, InitGL, a few frames), natively and
+  through Rosetta.
+
+### Making a release
+
+`scripts/make_release.sh vX.Y.Z` builds all eleven plugins in separate
+`<Plugin>/build-release` folders (the normal `build/` folders are left alone):
+Release, universal arm64 + x86_64, macOS 11+, shaders copied into each
+bundle's `Contents/Resources` (`-DP6_SHADERS_IN_BUNDLE=ON`; dev builds keep
+reading `shaders/` from the source tree), ad-hoc signed and verified. It runs
+the tests above, then writes `dist/vX.Y.Z/` with the zip, `SHA256SUMS` and
+`RELEASE_NOTES.md` (from `release/RELEASE_NOTES-vX.Y.Z.md`, which has to exist).
+It refuses uncommitted changes unless given `--allow-dirty`; `--skip-tests`
+and `--per-plugin` (one extra zip per plugin) are optional. It does not tag,
+push or publish: upload the `dist/` files to a GitHub release yourself.
+
+Shaders are read **from disk at load time**, not embedded (a dev build reads
+them from `shaders/` in the source tree, a release bundle from its own
+`Contents/Resources`). Editing a `.frag`
 needs no rebuild — but it does need the effect removed and re-added in Arena
 (or an Arena restart), because shaders are only read once per instance load.
 
@@ -341,6 +399,11 @@ symlink, no `sudo` is needed, and autostart is opt-in.
 
 Uninstall with `./install.sh --uninstall`. The editor folder itself is left
 alone.
+
+Without installing anything: double-click **`Start Sequence Editor.command`**
+in that folder (the release zip's `SequenceEditor/` has it too). It runs
+`server.py` in a Terminal window and opens the editor in your browser; closing
+the window stops it. `python3 server.py` does the same by hand.
 
 ### Running it
 
@@ -737,6 +800,8 @@ Wiper/tools/  Delayer/tools/                               offscreen test suites
 Chaser/SequenceEditor/                                     the companion web app
 vendor/ffgl/                                               FFGL SDK (submodule)
 cmake/Info.plist.in   scripts/install_dev.sh               shared tooling
+tools/bench_slices/  tools/bundle_smoke/                   bench, bundle check
+scripts/make_release.sh   release/                         release build, zip docs
 ```
 
 Each plugin folder has its own `CLAUDE.md` with the reasoning behind its

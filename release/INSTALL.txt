@@ -1,0 +1,89 @@
+Planet 6 Advanced Output plugins @VERSION@ - installation
+===========================================================
+
+Requirements
+------------
+- macOS 11 or newer, Apple Silicon or Intel (the plugins are universal).
+- Resolume Arena 7 with Advanced Output set up. Avenue has no Advanced
+  Output, so the plugins would have no slices to read.
+- For the Sequence Editor only: Python 3.9 or newer (standard library,
+  nothing to pip install). The Xcode Command Line Tools provide it:
+  xcode-select --install  (python.org or Homebrew Python work too).
+
+Install with Install.command (recommended)
+------------------------------------------
+1. Quit Resolume Arena.
+2. Unzip the download and double-click Install.command in the unzipped
+   folder. It copies the eleven plugins into
+     ~/Documents/Resolume Arena/Extra Effects
+   (the folder Arena scans; created if missing), moves older copies of the
+   same plugins to the Trash (or to ~/Documents/Resolume Arena/Replaced
+   Plugins if the Trash is not writable), removes the download quarantine
+   and checks every signature.
+3. Start Resolume Arena.
+
+macOS may refuse to open Install.command because it is not from an
+identified developer. Click Done, open System Settings > Privacy & Security,
+scroll down, click "Open Anyway" next to the message about Install.command
+and confirm. (On macOS 14 and older, right-click Install.command > Open >
+Open also works; macOS 15 removed that shortcut.) If Terminal asks for
+access to your Documents folder, allow it: the plugins go there.
+
+Install by hand (Terminal)
+--------------------------
+Quit Resolume Arena first. The bundles are ad-hoc signed, not notarized by
+Apple, so macOS blocks downloaded copies until the quarantine flag is
+removed. Adjust the first path if you unzipped somewhere else:
+
+  cd ~/Downloads/P6-AdvancedOutput-@VERSION@-macOS
+  xattr -dr com.apple.quarantine .
+  mkdir -p ~/Documents/Resolume\ Arena/Extra\ Effects
+  cp -R Plugins/*.bundle ~/Documents/Resolume\ Arena/Extra\ Effects/
+
+Move older copies of the same bundles to the Trash before copying. To keep
+plugins in another folder, add that folder to the plugin folders in Arena's
+Preferences (Video tab).
+
+Where the plugins appear (after restarting Arena)
+-------------------------------------------------
+- Effects browser, search "Planet 6": Planet 6 Chaser, Planet 6 Bumper,
+  Planet 6 Random, Planet 6 Outline, Planet 6 Tiler, Planet 6 Sampler,
+  Planet 6 Wiper, Planet 6 Delayer.
+- Blend Mode dropdown of any layer or effect (not the Effects browser):
+  P6 Chaser Blend, P6 Bumper Blend, P6 Random Blend.
+
+Sequence Editor (your own sequences, views, envelopes, directions)
+------------------------------------------------------------------
+Move the SequenceEditor folder somewhere permanent (for example your home
+folder), then double-click "Start Sequence Editor.command" inside it. It
+opens the editor in your browser at http://localhost:8765. Keep its
+Terminal window open while you edit; close it to stop the editor. If macOS
+blocks it, use "Open Anyway" as above (Install.command already removes the
+quarantine from this folder), and allow Terminal access to Documents: the
+editor reads Arena's slices and saves your projects there.
+
+From Terminal:  cd ~/SequenceEditor && python3 server.py
+                then open http://localhost:8765 (Ctrl-C stops it).
+Optional "chaser" command and Dock app (needs the Xcode Command Line
+Tools):  cd ~/SequenceEditor && ./install.sh
+Uninstall that with ./install.sh --uninstall. install.sh links to this
+folder, so do not move the folder afterwards.
+
+Another port: CHASER_EDITOR_PORT=8766, or python3 server.py --port 8766.
+
+The editor keeps its data next to Arena's AdvancedOutput.xml:
+  ~/Documents/Resolume Arena/Preferences/ChaserProjects.json   (the editor's projects)
+  ~/Documents/Resolume Arena/Preferences/ChaserSequences.json  (what the plugins play)
+Pixelmap PNGs go to ~/Documents/Resolume Arena/Pixelmaps by default.
+The plugins never talk to the editor; they only read ChaserSequences.json,
+so Arena works the same whether the editor is running or not.
+
+Uninstall
+---------
+Quit Arena and move these bundles from ~/Documents/Resolume Arena/Extra
+Effects to the Trash: Chaser, Bumper, Random, Outliner, Tiler, Sampler,
+Wiper, Delayer, ChaserBlend, BumperBlend, RandomBlend. Delete the
+SequenceEditor folder (run ./install.sh --uninstall first if you used it).
+Your projects stay in ~/Documents/Resolume Arena/Preferences.
+
+See USER_GUIDE.txt for a first chase.

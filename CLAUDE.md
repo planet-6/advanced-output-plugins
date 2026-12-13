@@ -308,6 +308,27 @@ removed SliceEdge) and its `build/CMakeCache.txt` still has an empty build
 type, so it still builds at -O0 unless told otherwise. Any CPU timing in an older note was measured on
 an -O0 bundle. Details: `Chaser/CLAUDE.md` → "Builds are Release by default".
 
+### Release builds read shaders from the bundle (2026-12-13)
+
+A dev build bakes `<PLUGIN>_SHADER_DIR` (the absolute `shaders/` path of this
+checkout) into the binary, which is fine for the edit-and-re-add loop and
+useless on any other Mac. `-DP6_SHADERS_IN_BUNDLE=ON` (off by default) copies
+`shaders/*.vert|frag` into `Contents/Resources` and makes `ShaderDir()` in each
+`<Plugin>Plugin.cpp` find that folder with `dladdr` on its own address; a
+shader that cannot be opened is logged as "shader file NOT readable: <path>".
+`P6_BUNDLE_VERSION` (cache, default `1.0.0`) is the Info.plist version.
+`scripts/make_release.sh vX.Y.Z` builds all eleven that way in
+`<Plugin>/build-release` (universal, macOS 11, ad-hoc signed), fails if any
+`/Users/` path is left in a binary, runs the Wiper/Delayer suites, a short
+`bench_slices` per plugin and `tools/bundle_smoke` (loads the finished bundles
+through `plugMain` like Arena, native and Rosetta), and writes the zip,
+`SHA256SUMS` and `RELEASE_NOTES.md` to `dist/vX.Y.Z/` (git-ignored). The zip's
+user files (`Install.command`, `INSTALL.txt`, `USER_GUIDE.txt`, release notes
+per version) live in `release/`. Users install into
+`~/Documents/Resolume Arena/Extra Effects`, the folder a fresh Arena scans;
+`install_dev.sh` keeps using `~/Documents/Resolume/Extra Effects`, which Arena
+only scans because it was added in its preferences on this Mac.
+
 ## `README.md` vs the `CLAUDE.md` files
 
 There are now two kinds of documentation here and they are **not**

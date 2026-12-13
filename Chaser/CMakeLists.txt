@@ -57,6 +57,24 @@ target_compile_definitions(Chaser PRIVATE
     CHASER_SHADER_DIR="${CMAKE_SOURCE_DIR}/shaders"
 )
 
+# Verzija bundla (CFBundleShortVersionString in CFBundleVersion). Enaka v vseh
+# enajstih vticnikih; scripts/make_release.sh jo poda z -DP6_BUNDLE_VERSION.
+set(P6_BUNDLE_VERSION "1.0.0" CACHE STRING "Bundle version (CFBundleShortVersionString and CFBundleVersion)")
+
+# Izdajna gradnja (scripts/make_release.sh): shaderji gredo v
+# Contents/Resources bundla in vticnik jih bere od tam, ker uporabnikov Mac te
+# izvorne mape nima. Privzeto OFF: razvojna gradnja jih bere iz shaders/.
+option(P6_SHADERS_IN_BUNDLE "Copy the shaders into the bundle and load them from there (release builds)" OFF)
+if(P6_SHADERS_IN_BUNDLE)
+    file(GLOB P6_SHADER_FILES CONFIGURE_DEPENDS
+        "${CMAKE_SOURCE_DIR}/shaders/*.vert"
+        "${CMAKE_SOURCE_DIR}/shaders/*.frag"
+    )
+    target_sources(Chaser PRIVATE ${P6_SHADER_FILES})
+    set_source_files_properties(${P6_SHADER_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_compile_definitions(Chaser PRIVATE P6_SHADERS_IN_BUNDLE=1)
+endif()
+
 set_target_properties(Chaser PROPERTIES
     BUNDLE TRUE
     BUNDLE_EXTENSION "bundle"
@@ -65,8 +83,17 @@ set_target_properties(Chaser PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${REPO_ROOT}/cmake/Info.plist.in"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.gregorkunc.chaser"
     MACOSX_BUNDLE_BUNDLE_NAME "Chaser"
-    MACOSX_BUNDLE_BUNDLE_VERSION "1.0"
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${P6_BUNDLE_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${P6_BUNDLE_VERSION}"
+)
+
+# Ad hoc podpis celega bundla po vsaki gradnji. Linker podpise samo binarno
+# datoteko, zato je podpis bundla neveljaven ("code has no resources but
+# signature indicates they must be present") in novejsi macOS ga v Arena
+# zavrne. scripts/make_release.sh na koncu podpise se enkrat.
+add_custom_command(TARGET Chaser POST_BUILD
+    COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:Chaser>"
+    VERBATIM
 )
 
 # Dev-loop install target: symlinks the built .bundle into Resolume's

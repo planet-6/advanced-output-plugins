@@ -5,3 +5,7 @@ __pycache__/
 
 # Local only, not part of the Advanced Output plugins repo (see CLAUDE.md)
 MaskBlend/
+
+# scripts/make_release.sh: release build dirs and the artifacts in dist/<version>/
+build-release/
+dist/

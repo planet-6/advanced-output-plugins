@@ -20,7 +20,8 @@ fi
 # Ime razreda in makro mape shaderjev: ChaserBlend -> ChaserBlendPlugin, CHASER_BLEND_SHADER_DIR.
 DEFINE=$(echo "$PLUGIN" | sed 's/\([a-z]\)\([A-Z]\)/\1_\2/g' | tr '[:lower:]' '[:upper:]')_SHADER_DIR
 SDK=""
-for cand in "$REPO/$PLUGIN/build/vendor-ffgl/libffgl-sdk.a" "$REPO"/*/build/vendor-ffgl/libffgl-sdk.a; do
+# Tudi build-release/ (scripts/make_release.sh): sveza kopija repoja ima morda samo to.
+for cand in "$REPO/$PLUGIN/build/vendor-ffgl/libffgl-sdk.a" "$REPO"/*/build/vendor-ffgl/libffgl-sdk.a "$REPO"/*/build-release/vendor-ffgl/libffgl-sdk.a; do
 	if [ -f "$cand" ]; then SDK="$cand"; break; fi
 done
 [ -n "$SDK" ] || { echo "build any plugin first (needs build/vendor-ffgl/libffgl-sdk.a)"; exit 2; }

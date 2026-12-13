@@ -1,0 +1,66 @@
+Planet 6 Advanced Output plugins @VERSION@ - short user guide
+===============================================================
+
+The idea
+--------
+Every plugin reads your Advanced Output slices straight from Arena's
+preferences, so ONE effect on a clip that covers the whole composition
+drives the whole wall, slice by slice. No effect per slice.
+
+The plugins
+-----------
+Planet 6 Chaser    gates each slice's opacity by a step sequence; animate
+                   Step (BPM Sync, Timeline, FFT), there is no internal clock
+Planet 6 Bumper    Chaser with a percussive transport: Next, Previous, Blast,
+                   Auto Reset
+Planet 6 Random    lights a random subset of slices, reshuffled on a timer
+                   or on Next
+Planet 6 Outline   (Outliner) strokes an outline inside each slice, with
+                   optional lines running around each perimeter
+Planet 6 Tiler     fills each slice with a grid of animated tiles
+Planet 6 Sampler   fills each slice with the colour sampled under it
+Planet 6 Wiper     sweeps a gradient band across each step's slices, along
+                   each slice's own axes
+Planet 6 Delayer   turns the step index into a time offset: a clip rolls
+                   across the wall as a wave
+P6 Chaser / Bumper / Random Blend
+                   the same gates as blend modes: an effect's result (or a
+                   layer) is chased in over the untouched picture
+
+A first chase in five minutes
+-----------------------------
+1. Set up your slices in Arena's Advanced Output as usual.
+2. Start the Sequence Editor (see INSTALL.txt). It shows your real wall.
+   In Sequences, make a New sequence and click slices to build the steps.
+   Edits save by themselves; the plugins pick them up within a frame.
+3. In Arena, put Planet 6 Chaser on a clip or layer that covers the whole
+   composition. Pick your sequence in Sequence (or a built-in Pattern).
+4. Animate Step, for example with BPM Sync. Echoes, Sustain, Release and
+   Envelope shape how long each hit stays lit.
+
+Good to know
+------------
+- Every plugin plays the project that is open in the editor; switching the
+  project there switches every plugin.
+- Hiding every slice in the editor gives a black wall, not the raw clip.
+- One instance handles up to 1024 slices.
+- The Live / Hold switch in the editor's settings lets you edit during a
+  show and publish when ready.
+
+Troubleshooting
+---------------
+- A plugin is missing in Arena, or macOS says it cannot be opened: check
+  that the bundles are in ~/Documents/Resolume Arena/Extra Effects and run
+  Install.command again (it removes the download quarantine), then restart
+  Arena.
+- A plugin shows no slices: once a named screen setup is loaded,
+  Preferences/AdvancedOutput.xml is only a pointer and the geometry lives in
+  Presets/Advanced Output/<name>.xml. The plugins follow it; check that file
+  exists. Arena's log names the file each plugin read and why it failed.
+- The editor page does not open: another program may use port 8765; start
+  it with python3 server.py --port 8766 instead.
+- The editor never overwrites a projects file it cannot read: a corrupt
+  ChaserProjects.json is kept as ChaserProjects.json.corrupt-<time>.
+
+Full manual (every parameter, every editor mode):
+https://github.com/planet-6/advanced-output-plugins#readme
