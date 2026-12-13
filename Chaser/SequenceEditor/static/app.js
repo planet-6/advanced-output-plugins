@@ -665,6 +665,11 @@ async function loadState()
 	// kopijo. Spodnja migracija iz ChaserSequences.json je samo zasilna
 	// obnova, NE prvi zagon: init() zato glasno opozori in ne shrani sam.
 	projectsCorrupt = data.projectsCorrupt && typeof data.projectsCorrupt === 'object' ? data.projectsCorrupt : null;
+	// Zasilno stanje: nakljucen zeton te seje gre z vsakim shranjevanjem.
+	// Server ga vpise v datoteko, ki jo ustvari, in zavrne (409) shranjevanje
+	// cez veljavno datoteko brez tega zetona -- tisto je uporabnik medtem
+	// vrnil (popravil, prenesel iz iCloud), in "Default" je ne sme prepisati.
+	emergencyToken = projectsCorrupt ? `${ Date.now().toString( 36 ) }-${ Math.random().toString( 36 ).slice( 2 ) }` : '';
 	state.sources = Array.isArray( data.sources ) ? data.sources : [ { id: '', name: 'Resolume (live)' } ];
 
 	if( data.projects && Array.isArray( data.projects.projects ) && data.projects.projects.length > 0 )
@@ -758,6 +763,26 @@ let projectsCorrupt = null;
 // doda), dokler se stran ne nalozi znova.
 let stickyProjectsWarning = '';
 
+// Zeton zasilne seje (glej loadState), prazen v normalni seji.
+let emergencyToken = '';
+
+// Neprazen razlog, ko odjemalec sam ne sme shraniti nicesar: datoteka
+// projektov je bila ob nalaganju neberljiva ali je ni bilo mogoce preimenovati.
+// Ne zanasa se na server: ko datoteka spet postane berljiva, bi naslednje
+// shranjevanje ali beacon ob zapiranju prepisal pravo datoteko z "Default".
+// Nadaljuje se samo s ponovnim nalaganjem urejevalnika.
+function savingBlockedReason()
+{
+	if( !projectsCorrupt )
+		return '';
+	const kind = projectsProblemKind( projectsCorrupt );
+	if( kind === 'unreadable' )
+		return 'saving is blocked: ChaserProjects.json could not be read when the editor opened - reload the editor once the file is readable';
+	if( kind === 'renameFailed' )
+		return 'saving is blocked: ChaserProjects.json was corrupt and could not be kept as a copy - reload the editor once the file is fixed or moved';
+	return '';
+}
+
 function projectsProblemKind( info )
 {
 	// Starejsi server ne poslje "kind".
@@ -818,7 +843,7 @@ function warnProjectsCorrupt( info, whenSaving )
 // exists at all.
 function saveAllowed()
 {
-	return stateLoaded && state.projects.length > 0;
+	return stateLoaded && state.projects.length > 0 && !savingBlockedReason();
 }
 
 // Set by Publish, cleared once a save that published has landed. A failed
@@ -842,6 +867,8 @@ function statePayload()
 		// One file per project as well, so a plugin instance can be
 		// pointed at a project other than the one open here.
 		projectPlugins: allProjectPayloads(),
+		// Samo v zasilni seji (glej loadState); prazen niz server ignorira.
+		emergencyToken,
 		// The curves, once: the editor's own form for ChaserProjects.json,
 		// and the 256 samples server.py merges into every plugin file.
 		envelopes: state.envelopes,
@@ -877,6 +904,13 @@ async function saveState()
 	// itself into a destructive save. state.projects is never legitimately
 	// empty -- loadState() always produces at least one, and deleting the last
 	// project is refused -- so zero means "not loaded", every time.
+	// Blokirano zaradi datoteke projektov: glasno, z lepljivim "Not saved".
+	if( savingBlockedReason() )
+	{
+		unsavedChanges = true;
+		showSaveError( savingBlockedReason() );
+		return false;
+	}
 	if( !saveAllowed() )
 	{
 		console.warn( 'saveState() refused: editor state was never loaded — not overwriting the files on disk.' );
@@ -5624,7 +5658,12 @@ async function init()
 	// Pri pokvarjeni datoteki projektov NI samodejnega shranjevanja ob zagonu:
 	// najprej glasno opozorilo, nova datoteka nastane sele ob prvem urejanju.
 	if( projectsCorrupt )
+	{
 		await warnProjectsCorrupt( projectsCorrupt, false );
+		// Blokirano shranjevanje mora biti vidno tudi po zaprtju dialoga.
+		if( savingBlockedReason() )
+			showSaveError( savingBlockedReason() );
+	}
 	else
 		await saveState();
 	// Undo starts from the document as loaded (plus whatever lazy defaults

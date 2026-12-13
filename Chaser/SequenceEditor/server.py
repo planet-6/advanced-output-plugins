@@ -1171,6 +1171,25 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                     "projectsCorrupt": preserved,
                 }, 409
 
+            # Druga kljucavnica za zasilno sejo (odjemalec je ob nalaganju dobil
+            # pokvarjeno/neberljivo datoteko in kaze zasilni "Default"). Taka
+            # seja poslje svoj zeton. Datoteko, ki jo je ta seja ustvarila,
+            # server oznaci z istim zetonom, zato jo sme pisati naprej; veljavna
+            # datoteka BREZ tega zetona pa je prava, ki jo je uporabnik medtem
+            # vrnil (popravil, prenesel iz iCloud, popravil dovoljenja), in
+            # zasilno stanje je ne sme prepisati. Zeton v datoteki (ne zastavica,
+            # ki jo odjemalec neha posiljati) zdrzi tudi hkratna shranjevanja.
+            token = data.get("emergencyToken")
+            token = token if isinstance(token, str) and token else ""
+            if token:
+                on_disk, disk_status, _disk_reason = read_projects_file(projects_path)
+                if disk_status == "ok" and on_disk.get("emergencySession") != token:
+                    print(f"Chaser editor: refusing an emergency-session save over a valid {projects_path} restored while the editor was open", file=sys.stderr)
+                    return {
+                        "error": "ChaserProjects.json became readable again (or was restored) while this editor showed an "
+                        "emergency project; not overwriting it - reload the editor",
+                    }, 409
+
             # Refuse to write an empty project list over a real one. The editor
             # never legitimately has zero projects -- it always loads or
             # migrates at least one, and deleting the last is refused -- so an
@@ -1217,6 +1236,11 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             }
             if envelopes is not None:
                 editor_file["envelopes"] = envelopes
+            # Oznaka "to datoteko je ustvarila ta zasilna seja" (glej zgoraj).
+            # Normalna seja je ne poslje, zato prvo shranjevanje po ponovnem
+            # nalaganju oznako odstrani.
+            if token:
+                editor_file["emergencySession"] = token
             save_json(projects_path, editor_file)
             # Po obnovi iz pokvarjene datoteke stare datoteke po projektih
             # ostanejo, dokler ob njej lezi kopija .corrupt-* (glej

@@ -265,6 +265,26 @@ every other project. Now:
   was not changed and that saving is blocked; every save then fails loudly
   with the sticky "Not saved" chip. Restoring the other projects is manual:
   they are in the kept copy.
+- **Two locks against the emergency state overwriting a real file.** The
+  bug they close: after a GET that said `unreadable` or `renameFailed`, the
+  client held the emergency `Default`, and once the file became readable again
+  (iCloud download finished, permissions fixed, file repaired by hand as the
+  alert suggests) the next debounced save or the unload beacon got a 200 and
+  wrote `Default` over the real file.
+  - **Client:** `saveAllowed()` is false while `projectsCorrupt.kind` is
+    `unreadable` or `renameFailed` (`savingBlockedReason()`), which covers
+    `saveState()` and the `pagehide` beacon. The sticky "Not saved" chip says
+    saving is blocked, and the only way on is to reload the editor.
+  - **Server:** an emergency session (any kind, plain `corrupt` included)
+    sends a random `emergencyToken` with every POST. The server stamps it into
+    the file it writes (`"emergencySession"`) and answers 409 when the projects
+    file exists, reads `ok` and does **not** carry that token: that is a real
+    file the user put back while the editor was open. A token stored in the
+    file, rather than a flag the client stops sending after its first save,
+    tells "the file this session created" apart from "a file the user
+    restored", and holds up when several saves of one session are in flight
+    at once. The first save after a reload (normal session, no token) drops
+    the stamp.
 - The warning line stays visible: `warnProjectsCorrupt()` sets
   `stickyProjectsWarning`, and `flashSaved()` keeps it in the status line
   (`... (Saved hh:mm:ss)`) until the page is reloaded.
@@ -272,15 +292,20 @@ every other project. Now:
   `ChaserProjects.json.corrupt-*` copy exists next to the projects file**
   (`leftovers_protected()`). After a corruption they may be the only other copy
   of the lost projects' sequences. The check reads the folder, not anything
-  in memory, so it holds across sessions and restarts. Deleting or moving
-  the `.corrupt-*` copy is the user's confirmation that they have recovered
-  what they need; the next save prunes as usual. While protected, those files
+  in memory, so it holds across sessions and restarts. **Deleting or moving
+  every `.corrupt-*` copy resumes pruning**: that is the user's confirmation
+  that they have recovered what they need, and the next save prunes as usual.
+  Until then the leftovers simply stay; that is harmless, nothing reads them
+  any more (the plugins only play `ChaserSequences.json`). While protected, those files
   are also left out of `pending`, so Hold does not show "edits held" forever.
 - Tested against scratch copies only (`scratchpad/chaser_server/test_server.py`
   in that session): half-written JSON, wrong shape, reload after rename,
   save after rename, corrupt-while-open, unreadable file (chmod 000: not
   renamed, POST 409, file unchanged), rename failure (POST 409, file
-  unchanged), leftovers kept across two server instances and absent from
+  unchanged), unreadable -> readable and renameFailed -> repaired with the
+  session token (409, real file intact), plain corrupt with three sequential
+  and 4x10 concurrent emergency saves (all 200, file stamped), a restored
+  file and a foreign token during an emergency session (409), leftovers kept across two server instances and absent from
   `pending` until the copy is removed, 8 threads x 50 concurrent `save_json`
   calls (no errors, no temp files left, mode 0644).
 
