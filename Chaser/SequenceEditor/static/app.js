@@ -661,6 +661,10 @@ async function loadState()
 	const res = await fetch( '/api/state' );
 	const data = await res.json();
 	state.liveMtime = data.screensetupMtime || 0;
+	// Server je nasel pokvarjen ChaserProjects.json in ga preimenoval v
+	// kopijo. Spodnja migracija iz ChaserSequences.json je samo zasilna
+	// obnova, NE prvi zagon: init() zato glasno opozori in ne shrani sam.
+	projectsCorrupt = data.projectsCorrupt && typeof data.projectsCorrupt === 'object' ? data.projectsCorrupt : null;
 	state.sources = Array.isArray( data.sources ) ? data.sources : [ { id: '', name: 'Resolume (live)' } ];
 
 	if( data.projects && Array.isArray( data.projects.projects ) && data.projects.projects.length > 0 )
@@ -743,6 +747,32 @@ function scheduleSave()
 // gated on it -- see saveState().
 let stateLoaded = false;
 
+// {backup, reason} ko je bil ChaserProjects.json ob nalaganju pokvarjen (server
+// ga je ohranil kot "<ime>.corrupt-<cas>"), sicer null.
+let projectsCorrupt = null;
+
+// Glasno opozorilo o pokvarjeni datoteki projektov: dialog in trajna vrstica
+// stanja. Uporabnik mora vedeti, da so projekti v kopiji, ne v urejevalniku.
+function warnProjectsCorrupt( info, whenSaving )
+{
+	const where = info.backup ? `It was kept as:\n${ info.backup }` : `It could NOT be renamed (${ info.renameError || 'unknown error' }); nothing was overwritten.`;
+	const what = whenSaving
+		? 'ChaserProjects.json on disk was corrupt when the editor saved.'
+		: 'ChaserProjects.json was corrupt and could not be loaded.';
+	const then = whenSaving
+		? 'Your current editor state was saved as a new file.'
+		: 'The editor rebuilt a single "Default" project from ChaserSequences.json. It is NOT saved yet; your first edit will create a new ChaserProjects.json. Your other projects are only in the kept copy.';
+	console.warn( `${ what } ${ info.reason || '' } ${ info.backup || '' }` );
+	const line = document.getElementById( 'saveState' );
+	if( line )
+	{
+		line.textContent = info.backup ? `Projects file was corrupt - kept as ${ info.backup.split( /[\\/]/ ).pop() }` : 'Projects file is corrupt - not overwritten';
+		line.title = info.backup || '';
+		line.classList.add( 'error' );
+	}
+	return uiAlert( `${ what }\n\n${ where }\n\nReason: ${ info.reason || 'unknown' }\n\n${ then }` );
+}
+
 // The one place the write guard lives, so the pagehide beacon below cannot
 // grow a second, subtly different copy of it. See saveState() for why it
 // exists at all.
@@ -771,7 +801,10 @@ function statePayload()
 		plugin: pluginPayload(),
 		// One file per project as well, so a plugin instance can be
 		// pointed at a project other than the one open here.
-		projectPlugins: allProjectPayloads(),
+		// Po pokvarjeni datoteki projektov null (ne []): server takrat ne
+		// pobrise starih "ChaserSequences - <ime>.json", ki so morda edina
+		// preostala kopija ostalih projektov.
+		projectPlugins: projectsCorrupt ? null : allProjectPayloads(),
 		// The curves, once: the editor's own form for ChaserProjects.json,
 		// and the 256 samples server.py merges into every plugin file.
 		envelopes: state.envelopes,
@@ -864,6 +897,10 @@ async function saveState()
 			if( data && typeof data.publishedProject === 'string' )
 				state.publishedProject = data.publishedProject;
 			renderPluginMode();
+			// Datoteka na disku je bila pokvarjena in je server pred tem
+			// zapisom naredil kopijo: to mora uporabnik videti.
+			if( data && data.projectsCorrupt && typeof data.projectsCorrupt === 'object' )
+				warnProjectsCorrupt( data.projectsCorrupt, true );
 		}
 		else
 		{
@@ -5541,7 +5578,12 @@ async function init()
 	state.lensView = storedLensView();
 	setMode( 'sequences' );
 	resizeCanvas();
-	await saveState();
+	// Pri pokvarjeni datoteki projektov NI samodejnega shranjevanja ob zagonu:
+	// najprej glasno opozorilo, nova datoteka nastane sele ob prvem urejanju.
+	if( projectsCorrupt )
+		await warnProjectsCorrupt( projectsCorrupt, false );
+	else
+		await saveState();
 	// Undo starts from the document as loaded (plus whatever lazy defaults
 	// rendering just attached), never from an empty one.
 	resetUndoHistory();

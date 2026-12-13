@@ -35,6 +35,8 @@ import json
 import os
 import re
 import sys
+import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -579,15 +581,44 @@ def load_sequences(path):
     return data
 
 
+# Ena kljucavnica za vse zapise in za preimenovanje pokvarjene datoteke.
+# ThreadingHTTPServer obdela vsako zahtevo v svoji niti, zato lahko dve
+# shranjevanji (debounce in eksplicitno, ali beacon ob zapiranju) tecejo
+# hkrati. RLock, ker save_json klice tudi koda, ki kljucavnico ze drzi.
+_write_lock = threading.RLock()
+
+
 def save_json(path, data):
     # Atomic write (temp file + os.replace) so the FFGL plugin, which
     # polls ChaserSequences.json's mtime every frame, never reads a
     # half-written file mid-save.
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_path, path)
+    #
+    # Zacasna datoteka je unikatna (mkstemp v isti mapi, da os.replace ostane
+    # atomaren na istem disku): prej je bila vedno "<path>.tmp", in dve
+    # hkratni shranjevanji sta pisali v isto datoteko. Ime se zacne s piko,
+    # da ga plugini in server.py (filter na "ChaserSequences - *.json") ne
+    # vidijo kot projekt.
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    with _write_lock:
+        fd, tmp_path = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            # mkstemp ustvari datoteko z 0600; obdrzimo dovoljenja, ki jih je
+            # imela stara datoteka (ali obicajna 0644), da se ne spremenijo.
+            try:
+                mode = os.stat(path).st_mode & 0o777
+            except OSError:
+                mode = 0o644
+            os.chmod(tmp_path, mode)
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
 
 PROJECT_FILE_PREFIX = "ChaserSequences - "
@@ -752,22 +783,90 @@ def write_per_project_sequences(sequences_path, project_plugins, healthy):
                 pass
 
 
-def load_projects(path):
-    """Returns None when there is no projects file yet, which is the signal
-    for the client to migrate whatever is in ChaserSequences.json into a
-    first project rather than starting empty. A corrupt file returns None
-    too -- the client then rebuilds from the plugin file, which is the only
-    other copy of the user's work."""
+def read_projects_file(path):
+    """Prebere datoteko projektov in pove, v kaksnem stanju je.
+
+    Vrne (data, status, reason): status je "ok", "missing" ali "corrupt".
+    Prej je load_projects vrnil None za oboje, manjkajoco in pokvarjeno
+    datoteko, odjemalec pa je pokvarjeno "migriral" v en sam projekt Default
+    in ga shranil cez -- vse ostale projekte je tiho izbrisal."""
     if not os.path.exists(path):
-        return None
+        return None, "missing", ""
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return None, "corrupt", f"{type(exc).__name__}: {exc}"
     if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
-        return None
+        return None, "corrupt", "not an object with a 'projects' list"
+    return data, "ok", ""
+
+
+def load_projects(path):
+    """Returns None when there is no projects file yet, which is the signal
+    for the client to migrate whatever is in ChaserSequences.json into a
+    first project rather than starting empty.
+
+    Pokvarjena datoteka vrne None prav tako, a klici, ki bi lahko pisali,
+    morajo prej poklicati preserve_corrupt_projects(), da se datoteka ohrani
+    (glej spodaj); tu se nic ne preimenuje."""
+    data, _status, _reason = read_projects_file(path)
     return data
+
+
+def corrupt_backups(path):
+    """Varnostne kopije pokvarjene datoteke ("<ime>.corrupt-<cas>"), najnovejsa
+    prva. Dokler datoteke projektov ni, pomenijo, da od okvare se ni bilo
+    nobenega uspesnega shranjevanja -- in uporabnik mora to izvedeti tudi po
+    ponovnem zagonu streznika."""
+    directory = os.path.dirname(path) or "."
+    prefix = os.path.basename(path) + ".corrupt-"
+    try:
+        names = [n for n in os.listdir(directory) if n.startswith(prefix)]
+    except OSError:
+        return []
+    return [os.path.join(directory, n) for n in sorted(names, reverse=True)]
+
+
+def preserve_corrupt_projects(path):
+    """Ce je datoteka projektov pokvarjena, jo preimenuje v
+    "<ime>.corrupt-<YYYYmmdd-HHMMSS>" (nic se ne izbrise) in vrne
+    {"backup": ..., "reason": ...}. Sicer vrne None.
+
+    Preimenuje se zato, da nobeno samodejno shranjevanje ne more vec pisati
+    cez uporabnikove podatke: kar je bilo v datoteki, ostane v kopiji."""
+    with _write_lock:
+        _data, status, reason = read_projects_file(path)
+        if status != "corrupt":
+            return None
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = f"{path}.corrupt-{stamp}"
+        n = 1
+        while os.path.exists(backup):
+            n += 1
+            backup = f"{path}.corrupt-{stamp}-{n}"
+        try:
+            os.replace(path, backup)
+        except OSError as exc:
+            print(f"Chaser editor: projects file {path} is CORRUPT ({reason}) and could not be renamed: {exc}", file=sys.stderr)
+            return {"backup": "", "reason": reason, "renameError": str(exc)}
+        print(f"Chaser editor: projects file {path} is CORRUPT ({reason}); kept as {backup}", file=sys.stderr)
+        return {"backup": backup, "reason": reason}
+
+
+def projects_problem(path):
+    """Za GET /api/state: ali mora odjemalec pokazati opozorilo o pokvarjeni
+    datoteki. Pokvarjeno datoteko najprej ohrani (preimenuje), nato porocilo
+    o najnovejsi kopiji, dokler nova datoteka projektov se ne obstaja."""
+    preserved = preserve_corrupt_projects(path)
+    if preserved:
+        return preserved
+    if os.path.exists(path):
+        return None
+    backups = corrupt_backups(path)
+    if backups:
+        return {"backup": backups[0], "reason": "an earlier start found the projects file corrupt"}
+    return None
 
 
 def make_handler(screensetup_path, sequences_path, projects_path):
@@ -886,9 +985,17 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             elif path == "/api/sequences":
                 self._send_json(load_sequences(sequences_path))
             elif path == "/api/state":
+                # Najprej ohrani pokvarjeno datoteko (preimenuj), sele nato
+                # beri: tako je "projects" null za pokvarjeno datoteko, a
+                # "projectsCorrupt" odjemalcu pove, da to NI prvi zagon.
+                problem = projects_problem(projects_path)
                 self._send_json(
                     {
                         "projects": load_projects(projects_path),
+                        # Ni null samo, ko je bila datoteka projektov
+                        # pokvarjena: {backup, reason}. Odjemalec takrat
+                        # glasno opozori in ne shrani sam od sebe.
+                        "projectsCorrupt": problem,
                         # Only meaningful when "projects" is null: the client
                         # migrates this into a first project so an existing
                         # ChaserSequences.json is never left behind.
@@ -1002,6 +1109,12 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             # Chaser/CLAUDE.md); the client now guards it too, and this is the
             # second lock on the same door, because the cost of being wrong
             # here is somebody's whole show.
+            # Datoteka se je pokvarila, medtem ko je bil urejevalnik odprt (ali
+            # jo je pokvaril kdo drug): pred pisanjem jo ohrani kot kopijo.
+            # Stanje v urejevalniku je novejse od tistega na disku, zato se
+            # shranjevanje nadaljuje, a nic ni tiho prepisano.
+            preserved = preserve_corrupt_projects(projects_path)
+
             if not projects and load_projects(projects_path):
                 self._send_json(
                     {"error": "refusing to overwrite existing projects with an empty list"},
@@ -1061,6 +1174,9 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                     "published": publish,
                     "publishedProject": published_project,
                     "pending": pending_plugin_files(sequences_path, plugin, data.get("projectPlugins")),
+                    # Ni null, ce je bila datoteka na disku pokvarjena in je
+                    # bila pred tem zapisom ohranjena kot kopija.
+                    "projectsCorrupt": preserved,
                 }
             )
 
