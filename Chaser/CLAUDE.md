@@ -277,21 +277,32 @@ every other project. Now:
     saving is blocked, and the only way on is to reload the editor.
   - **Server:** an emergency session (any kind, plain `corrupt` included)
     sends a random `emergencyToken` with every POST. The server stamps it into
-    the file it writes (`"emergencySession"`) and answers 409 when the projects
-    file exists, reads `ok` and does **not** carry that token: that is a real
-    file the user put back while the editor was open. A token stored in the
-    file, rather than a flag the client stops sending after its first save,
-    tells "the file this session created" apart from "a file the user
-    restored", and holds up when several saves of one session are in flight
-    at once. The first save after a reload (normal session, no token) drops
-    the stamp.
-  - **The stamp alone is not enough**: a user who pastes projects back into
-    the live, stamped file while the editor is still open keeps the stamp.
-    So the server also keeps `_emergency_writes` (token -> sha256 of the
-    content this session last wrote) in memory and refuses when the file on
-    disk no longer hashes to that. After a server restart the map is empty,
-    so an emergency session can no longer prove the file is its own and is
-    refused too (safer than overwriting).
+    the file it writes (`"emergencySession"`) and keeps `_emergency_writes`
+    (token -> sha256 of the **exact bytes** `save_json` wrote; `save_json`
+    serializes first and returns them, so an outside write landing right after
+    `os.replace` can never become trusted the way a read-back could). A token
+    stored in the file, rather than a flag the client stops sending after its
+    first save, tells "the file this session created" apart from "a file the
+    user restored", and holds up when several saves of one session are in
+    flight at once. The first save after a reload (normal session, no token)
+    drops the stamp.
+  - **`emergency_write_allowed()` runs first, before anything else in the
+    save, for every file state.** It reads the file once and allows the write
+    only when the file is missing or hashes to the session's stored value
+    (which implies the stamp). Everything else is refused: a real file put
+    back (no stamp), a hand merge into the live stamped file (stamp kept,
+    hash differs), a file that went corrupt mid-session (e.g. the user's
+    editor saved half-typed JSON while merging into the stamped file), and
+    any file after a server restart (the map is empty, so the session can no
+    longer prove the file is its own; a token with no entry never passes).
+  - **An emergency session never renames.** `preserve_corrupt_projects()` is
+    only called for saves without a token; before, a corrupt file mid-session
+    was kept as `.corrupt-*` and the emergency `Default` written over it.
+  - **Unreadable stays retryable.** An `OSError` while reading (lock,
+    permission glitch, iCloud) answers the ordinary 409 `unreadable`, with no
+    write and no rename, not `refused: "emergency"`: it is often transient,
+    and the client keeps retrying. Once the file is readable again the hash
+    check decides: still ours -> 200, anything else -> refused.
   - Every such refusal is a 409 with `refused: "emergency"` and the text
     "ChaserProjects.json was changed outside this emergency session
     (restored, repaired, or saved by another editor window); reload the

@@ -921,7 +921,7 @@ async function saveState()
 	}
 	if( !saveAllowed() )
 	{
-		console.warn( 'saveState() refused: editor state was never loaded — not overwriting the files on disk.' );
+		console.warn( 'saveState() refused: editor state was never loaded - not overwriting the files on disk.' );
 		return false;
 	}
 
@@ -970,7 +970,7 @@ async function saveState()
 			// writes the projects file without them, and they are gone on the
 			// next launch. That is a save that did not land.
 			if( !( data && data.envelopes === true ) )
-				error = 'the server is too old to keep envelopes — quit the app (⌘Q) and reopen it';
+				error = 'the server is too old to keep envelopes - quit the app (⌘Q) and reopen it';
 			if( data && Array.isArray( data.pending ) )
 				state.pending = data.pending;
 			if( data && typeof data.publishedProject === 'string' )
@@ -1052,11 +1052,11 @@ function showSaveError( reason )
 	// Short, fixed words in the chip so they never truncate in a full
 	// toolbar; the reason goes in the tooltip and, in full, in the status line.
 	el.textContent = 'Not saved';
-	el.title = `Not saved — ${ reason }. Your last change has NOT reached ChaserSequences.json, so Resolume is still playing the previous version. ` +
+	el.title = `Not saved - ${ reason }. Your last change has NOT reached ChaserSequences.json, so Resolume is still playing the previous version. ` +
 		'The editor retries on its own while the server is reachable, and on your next edit.';
 	el.classList.add( 'show', 'error' );
 	const line = document.getElementById( 'saveState' );
-	line.textContent = `Not saved — ${ reason }`;
+	line.textContent = `Not saved - ${ reason }`;
 	line.title = el.title;
 	line.classList.add( 'error' );
 }
@@ -1160,7 +1160,7 @@ function renderPluginMode()
 	}
 	if( broken )
 	{
-		say( 'Hold is NOT working', 'every edit still reaches Resolume — quit the app (⌘Q) and reopen it' );
+		say( 'Hold is NOT working', 'every edit still reaches Resolume - quit the app (⌘Q) and reopen it' );
 		plays.title = info.title;
 		return;
 	}
@@ -1480,7 +1480,7 @@ function segmentSelect( id )
 		b.type = 'button';
 		b.className = 'seg';
 		b.textContent = opt.dataset.short || opt.textContent;
-		b.title = select.title ? `${ opt.textContent } — ${ select.title }` : opt.textContent;
+		b.title = select.title ? `${ opt.textContent } - ${ select.title }` : opt.textContent;
 		b.addEventListener( 'click', () => {
 			if( proto.get.call( select ) === opt.value )
 				return;
@@ -2135,7 +2135,7 @@ function sliceLabelText( s, stepsByName )
 		return s.sliceName;
 	const steps = stepsByName.get( s.sliceName );
 	if( !steps || steps.length === 0 )
-		return '–';
+		return '-';
 	return steps.length <= 2 ? steps.join( ' · ' ) : `${ steps[ 0 ] } · ${ steps[ 1 ] } …`;
 }
 
@@ -2780,7 +2780,7 @@ function boxReadout( b, caught )
 	else if( b.action === 'hide' )
 		what = caught.some( name => !isHiddenName( name ) ) ? `Release to hide <b>${ slices }</b>` : `Release to show <b>${ slices }</b>`;
 	else if( !currentSequence() )
-		what = 'No sequence to edit — ⌥ hides or shows';
+		what = 'No sequence to edit - ⌥ hides or shows';
 	else if( b.action === 'on' )
 		what = `Release to light <b>${ slices }</b> in step ${ state.currentStep + 1 }`;
 	else if( b.action === 'off' )
@@ -3649,8 +3649,8 @@ function renderSliceList()
 		eye.className = 'eye';
 		eye.innerHTML = iconHtml( hidden ? 'eye-off' : 'eye' );
 		eye.title = inView
-			? ( hidden ? 'Not in this view — click to add it' : 'In this view — click to take it out' )
-			: ( hidden ? 'Hidden — click to show' : 'Visible — click to hide' );
+			? ( hidden ? 'Not in this view - click to add it' : 'In this view - click to take it out' )
+			: ( hidden ? 'Hidden - click to show' : 'Visible - click to hide' );
 		eye.setAttribute( 'aria-pressed', hidden ? 'false' : 'true' );
 		eye.setAttribute( 'aria-label', `${ hidden ? 'Show' : 'Hide' } ${ s.sliceName }` );
 		eye.addEventListener( 'click', () => setSliceHidden( s.sliceName, !hidden ) );
@@ -3920,7 +3920,7 @@ function renderSequenceList()
 	} );
 
 	document.getElementById( 'generatedNote' ).textContent =
-		`${ PRESETS.map( p => p.name ).join( ', ' ) }: ${ PRESETS.length } patterns kept up to date automatically from the slices visible in All. They appear only in the plugins' Pattern list, never here — and as presets in the Factory.`;
+		`${ PRESETS.map( p => p.name ).join( ', ' ) }: ${ PRESETS.length } patterns kept up to date automatically from the slices visible in All. They appear only in the plugins' Pattern list, never here - and as presets in the Factory.`;
 	// The Factory panel names the same sequences; it follows every change.
 	renderFactoryPanel();
 }
@@ -3937,7 +3937,7 @@ document.getElementById( 'remapBtn' ).addEventListener( 'click', async () => {
 	if( !await uiConfirm(
 		`Recalculate the ${ p.sequences.length } sequence(s) in "${ p.name }" against the slice positions as they are now?` +
 		( withoutAnchors > 0
-			? `\n\n${ withoutAnchors } of them have no recorded positions yet — those keep their steps and simply start following the layout from now on.`
+			? `\n\n${ withoutAnchors } of them have no recorded positions yet - those keep their steps and simply start following the layout from now on.`
 			: '' )
 	) )
 		return;
@@ -3951,7 +3951,7 @@ document.getElementById( 'remapBtn' ).addEventListener( 'click', async () => {
 	saveState();
 	uiAlert( changed > 0
 		? `${ changed } sequence(s) recalculated.`
-		: 'Nothing changed — every step already lands on the slice nearest its recorded position.' );
+		: 'Nothing changed - every step already lands on the slice nearest its recorded position.' );
 } );
 
 // Nova sekvenca brez okna za ime (kot v Hybrid Chaserju); ime se spremeni z
@@ -4367,12 +4367,12 @@ async function pullFromSource( sourceId )
 	const info = document.getElementById( 'captureInfo' );
 	const parts = [];
 	if( added.length > 0 || removed.length > 0 )
-		parts.push( `+${ added.length } new, −${ removed.length } gone` );
+		parts.push( `+${ added.length } new, -${ removed.length } gone` );
 	if( remapped > 0 )
 		parts.push( `${ remapped } sequence(s) recalculated` );
 	else if( moved )
 		parts.push( 'positions moved' );
-	info.textContent = parts.length > 0 ? parts.join( ' · ' ) : 'No change — same slices';
+	info.textContent = parts.length > 0 ? parts.join( ' · ' ) : 'No change - same slices';
 	info.classList.add( 'flash' );
 	setTimeout( () => {
 		info.classList.remove( 'flash' );
@@ -4577,7 +4577,7 @@ function renderStepBar()
 		// now (monitor.js): where the show is, not a state of the step.
 		const live = liveSteps.has( i );
 		btn.innerHTML = `<span>${ i + 1 }</span><span class="step-fill"><span style="width:${ pct }%"></span></span>${ live ? '<span class="playhead-mark" aria-hidden="true"></span>' : '' }`;
-		btn.title = `Step ${ i + 1 } — ${ step.length } slice(s). Drag onto another step to copy it there.${ live ? ' Resolume is playing this step now.' : '' }`;
+		btn.title = `Step ${ i + 1 } - ${ step.length } slice(s). Drag onto another step to copy it there.${ live ? ' Resolume is playing this step now.' : '' }`;
 		btn.setAttribute( 'aria-label', `Step ${ i + 1}, ${ step.length === 0 ? 'empty' : step.length + ' slice' + ( step.length === 1 ? '' : 's' ) }` );
 		if( i === state.currentStep )
 		{
@@ -5007,7 +5007,7 @@ function paintStepDrag()
 	const fromN = d.from + 1;
 	let text;
 	if( targets.length === 0 )
-		text = `Copy step <b>${ fromN }</b> — drop it on another step · Esc cancels`;
+		text = `Copy step <b>${ fromN }</b> - drop it on another step · Esc cancels`;
 	else if( !d.multi )
 		text = `Copy step <b>${ fromN }</b> onto step <b>${ d.target + 1 }</b> · hold to copy it to every ${ Math.abs( d.target - d.from ) }${ ordinalSuffix( Math.abs( d.target - d.from ) ) } step · Esc cancels`;
 	else
@@ -5099,7 +5099,7 @@ function copyCurrentStep()
 	if( !seq || !Array.isArray( seq.steps[ state.currentStep ] ) )
 		return false;
 	stepClipboard = seq.steps[ state.currentStep ].slice();
-	readoutOverride = `Copied step <b>${ state.currentStep + 1 }</b> (${ stepClipboard.length } slice${ stepClipboard.length === 1 ? '' : 's' }) — ⌘V pastes it over the current step`;
+	readoutOverride = `Copied step <b>${ state.currentStep + 1 }</b> (${ stepClipboard.length } slice${ stepClipboard.length === 1 ? '' : 's' }) - ⌘V pastes it over the current step`;
 	render();
 	readoutOverride = null;
 	return true;
@@ -5377,14 +5377,14 @@ function goToStep( index )
 //   Everywhere  ⌘Z undo, ⇧⌘Z redo (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y off a Mac)
 //   Sequences   ←/→ previous/next step (wrapping, like Play does)
 //               ⇧← / ⇧→ move the current step left/right
-//               1–9 jump to step N
+//               1-9 jump to step N
 //               + or Insert  insert an empty step after the current one
 //               ⌘D / Ctrl+D  duplicate the current step
 //               ⌘C / ⌘V  copy the current step / paste it over the current one
 //               ⌥→ / ⌥←  append a step / remove the last one
 //               Delete / Backspace  delete the current step (⌘Z restores it)
 //               Space play/stop (on keyup -- a held Space pans), Esc stop
-//   Both        ⌘+ / ⌘− / ⌘0 zoom in / out / fit; Space+drag pans
+//   Both        ⌘+ / ⌘- / ⌘0 zoom in / out / fit; Space+drag pans
 //   Pixelmap    Esc clears the selection (back to editing the defaults)
 //
 // Never while typing -- the inspector and the dropdowns need these keys
@@ -5633,7 +5633,7 @@ async function init()
 		ctx.font = '15px "Noto Sans", sans-serif';
 		ctx.textAlign = 'center';
 		ctx.textBaseline = 'middle';
-		ctx.fillText( `Could not load ${ missing } — run "chaser restart"`, canvas.clientWidth / 2, 40 );
+		ctx.fillText( `Could not load ${ missing } - run "chaser restart"`, canvas.clientWidth / 2, 40 );
 		// Native on purpose: the file that failed may be dialog.js itself.
 		// This is the one reason the app keeps its WKUIDelegate alert.
 		if( typeof uiAlert === 'function' )

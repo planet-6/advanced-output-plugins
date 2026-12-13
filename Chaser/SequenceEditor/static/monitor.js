@@ -242,7 +242,7 @@ function renderMonitor()
 			: `${ n }<span class="unit"> playing</span>`;
 		const summary = document.getElementById( 'monitorSummary' );
 		summary.title = monitor.available === false
-			? 'Monitor: this server is too old to read the plugins\' status — quit the app (⌘Q) and reopen it'
+			? 'Monitor: this server is too old to read the plugins\' status - quit the app (⌘Q) and reopen it'
 			: `${ n } plugin instance${ n === 1 ? '' : 's' } rendering in Resolume${ idle.length ? `, ${ idle.length } idle` : '' }${ nWarn ? ` · ${ nWarn } not matching the editor` : '' }`;
 		summary.setAttribute( 'aria-label', summary.title );
 		warn.classList.toggle( 'stale', nWarn > 0 );

@@ -599,12 +599,33 @@ _write_lock = threading.RLock()
 _emergency_writes = {}
 
 
-def file_sha256(path):
+def emergency_write_allowed(path, token):
+    """Ali sme zasilna seja z zetonom `token` pisati v datoteko projektov.
+
+    Vrne (odlocitev, razlog), odlocitev je "ok", "unreadable" ali "refused".
+    "ok" samo, ce datoteke ni ali ce je njena vsebina bajt za bajtom tista,
+    ki jo je ta seja nazadnje zapisala (sha256 v _emergency_writes; ta
+    vsebina nosi tudi zig emergencySession). "refused" (trajno) za veljavno
+    tujo datoteko (obnovljena, popravljena, rocna zdruzitev v zigosani
+    datoteki), pokvarjeno (npr. urejevalnik je shranil napol natipkan JSON
+    med rocnim zdruzevanjem) in za datoteko po ponovnem zagonu streznika
+    (zeton nima vnosa). "unreadable" (OSError) je pogosto prehodno (zaklep,
+    trenutna tezava z dovoljenji): klicatelj ne pise, a odjemalec lahko
+    poskusi znova. Datoteka se prebere enkrat, da zgoscena vrednost in
+    odlocitev veljata za iste bajte."""
     try:
         with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        return None
+            raw = f.read()
+    except FileNotFoundError:
+        return "ok", "missing"
+    except OSError as exc:
+        return "unreadable", f"{type(exc).__name__}: {exc}"
+    expected = _emergency_writes.get(token)
+    if expected is None:
+        return "refused", "this session has not written the file (unknown token, e.g. after a server restart)"
+    if hashlib.sha256(raw).hexdigest() != expected:
+        return "refused", "content differs from what this session last wrote"
+    return "ok", "ours"
 
 
 def save_json(path, data):
@@ -612,18 +633,23 @@ def save_json(path, data):
     # polls ChaserSequences.json's mtime every frame, never reads a
     # half-written file mid-save.
     #
+    # Vrne natanko zapisane bajte. Zasilna seja si zapomni njihov sha256;
+    # branje datoteke nazaj po os.replace bi lahko ujelo tuj zapis, ki je
+    # pristal vmes, in ga razglasilo za svojega.
+    #
     # Zacasna datoteka je unikatna (mkstemp v isti mapi, da os.replace ostane
     # atomaren na istem disku): prej je bila vedno "<path>.tmp", in dve
     # hkratni shranjevanji sta pisali v isto datoteko. Ime se zacne s piko,
     # da ga plugini in server.py (filter na "ChaserSequences - *.json") ne
     # vidijo kot projekt.
+    payload = json.dumps(data, indent=2).encode("utf-8")
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
     with _write_lock:
         fd, tmp_path = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=directory)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+            with os.fdopen(fd, "wb") as f:
+                f.write(payload)
             # mkstemp ustvari datoteko z 0600; obdrzimo dovoljenja, ki jih je
             # imela stara datoteka (ali obicajna 0644), da se ne spremenijo.
             try:
@@ -638,6 +664,7 @@ def save_json(path, data):
             except OSError:
                 pass
             raise
+    return payload
 
 
 PROJECT_FILE_PREFIX = "ChaserSequences - "
@@ -1165,6 +1192,44 @@ def make_handler(screensetup_path, sequences_path, projects_path):
         def _save_state_locked(self, data, projects, plugin):
             """Telo POST /api/state; klicatelj drzi _write_lock. Vrne
             (odgovor, HTTP status)."""
+            # Druga kljucavnica za zasilno sejo (odjemalec je ob nalaganju dobil
+            # pokvarjeno/neberljivo datoteko in kaze zasilni "Default"). Taka
+            # seja poslje svoj zeton. Datoteko, ki jo je ta seja ustvarila,
+            # server oznaci z istim zetonom, zato jo sme pisati naprej; veljavna
+            # datoteka BREZ tega zetona pa je prava, ki jo je uporabnik medtem
+            # vrnil (popravil, prenesel iz iCloud, popravil dovoljenja), in
+            # zasilno stanje je ne sme prepisati. Zeton v datoteki (ne zastavica,
+            # ki jo odjemalec neha posiljati) zdrzi tudi hkratna shranjevanja.
+            # Poleg ziga mora biti vsebina natanko tista, ki jo je ta seja
+            # nazadnje zapisala (_emergency_writes), sicer jo je nekdo medtem
+            # spremenil -- tudi rocna zdruzitev v zigosani datoteki.
+            #
+            # Preverja se PRED vsem drugim in velja za vsako stanje datoteke:
+            # tudi pokvarjeno datoteko zasilna seja zavrne in je ne
+            # preimenuje. Sicer bi napol shranjen JSON med rocnim
+            # zdruzevanjem v zigosani datoteki koncal kot .corrupt-* kopija,
+            # zasilni "Default" pa bi bil zapisan namesto njega. Neberljiva
+            # datoteka dobi obicajni 409 "unreadable" (nic se ne zapise ne
+            # preimenuje), ker je to pogosto prehodno in odjemalec sme
+            # poskusiti znova; trajna zavrnitev bi bila prestroga.
+            token = data.get("emergencyToken")
+            token = token if isinstance(token, str) and token else ""
+            if token:
+                verdict, why = emergency_write_allowed(projects_path, token)
+                if verdict == "unreadable":
+                    return {
+                        "error": f"ChaserProjects.json exists but cannot be read ({why}); not overwriting it",
+                        "projectsCorrupt": {"kind": "unreadable", "backup": "", "reason": why},
+                    }, 409
+                if verdict != "ok":
+                    print(f"Chaser editor: refusing an emergency-session save: {projects_path} was changed outside this session ({why})", file=sys.stderr)
+                    return {
+                        "error": "ChaserProjects.json was changed outside this emergency session (restored, repaired, "
+                        "or saved by another editor window); reload the editor",
+                        # Odjemalec po tem neha poskusati (trajna zavrnitev).
+                        "refused": "emergency",
+                    }, 409
+
             # Neberljiva datoteka (dovoljenja, EIO, iCloud) je morda povsem v
             # redu: ne preimenujemo je in ne pisemo cez njo.
             _existing, file_status, file_reason = read_projects_file(projects_path)
@@ -1180,40 +1245,15 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             # Stanje v urejevalniku je novejse od tistega na disku, zato se
             # shranjevanje nadaljuje, a nic ni tiho prepisano. Ce preimenovanje
             # ne uspe, se NE pise: sicer bi prepisali edino kopijo.
-            preserved = preserve_corrupt_projects(projects_path)
+            # Zasilna seja nikoli ne preimenuje: njena datoteka je tu ze
+            # preverjena (manjka ali je bajt za bajtom njena).
+            preserved = None if token else preserve_corrupt_projects(projects_path)
             if preserved and not preserved.get("backup"):
                 return {
                     "error": "ChaserProjects.json is corrupt and could not be renamed to a backup "
                     f"({preserved.get('renameError', '')}); not overwriting it",
                     "projectsCorrupt": preserved,
                 }, 409
-
-            # Druga kljucavnica za zasilno sejo (odjemalec je ob nalaganju dobil
-            # pokvarjeno/neberljivo datoteko in kaze zasilni "Default"). Taka
-            # seja poslje svoj zeton. Datoteko, ki jo je ta seja ustvarila,
-            # server oznaci z istim zetonom, zato jo sme pisati naprej; veljavna
-            # datoteka BREZ tega zetona pa je prava, ki jo je uporabnik medtem
-            # vrnil (popravil, prenesel iz iCloud, popravil dovoljenja), in
-            # zasilno stanje je ne sme prepisati. Zeton v datoteki (ne zastavica,
-            # ki jo odjemalec neha posiljati) zdrzi tudi hkratna shranjevanja.
-            token = data.get("emergencyToken")
-            token = token if isinstance(token, str) and token else ""
-            # Poleg ziga mora biti vsebina natanko tista, ki jo je ta seja
-            # nazadnje zapisala (_emergency_writes), sicer jo je nekdo medtem
-            # spremenil -- tudi rocna zdruzitev v zigosani datoteki.
-            if token:
-                on_disk, disk_status, _disk_reason = read_projects_file(projects_path)
-                if disk_status == "ok" and (
-                    on_disk.get("emergencySession") != token
-                    or _emergency_writes.get(token) != file_sha256(projects_path)
-                ):
-                    print(f"Chaser editor: refusing an emergency-session save: {projects_path} was changed outside this session", file=sys.stderr)
-                    return {
-                        "error": "ChaserProjects.json was changed outside this emergency session (restored, repaired, "
-                        "or saved by another editor window); reload the editor",
-                        # Odjemalec po tem neha poskusati (trajna zavrnitev).
-                        "refused": "emergency",
-                    }, 409
 
             # Refuse to write an empty project list over a real one. The editor
             # never legitimately has zero projects -- it always loads or
@@ -1266,9 +1306,11 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             # nalaganju oznako odstrani.
             if token:
                 editor_file["emergencySession"] = token
-            save_json(projects_path, editor_file)
+            written = save_json(projects_path, editor_file)
             if token:
-                _emergency_writes[token] = file_sha256(projects_path)
+                # Zgoscena vrednost natanko zapisanih bajtov, ne branja nazaj:
+                # tuj zapis tik po os.replace sicer ne bi postal "nas".
+                _emergency_writes[token] = hashlib.sha256(written).hexdigest()
             # Po obnovi iz pokvarjene datoteke stare datoteke po projektih
             # ostanejo, dokler ob njej lezi kopija .corrupt-* (glej
             # leftovers_protected), in niso "pending".

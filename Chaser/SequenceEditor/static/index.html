@@ -94,7 +94,7 @@
 				<svg class="icon"><use href="#i-more"/></svg>
 			</summary>
 			<div class="menu-panel" role="group" aria-label="Project actions">
-				<button id="newProjectBtn" title="New project — snapshots Arena's current output">
+				<button id="newProjectBtn" title="New project - snapshots Arena's current output">
 					<svg class="icon"><use href="#i-plus"/></svg>New project…
 				</button>
 				<button id="renameProjectBtn"><svg class="icon"><use href="#i-pencil"/></svg>Rename…</button>
@@ -149,13 +149,13 @@
 					<dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Previous / next sequence</dd>
 					<dt><kbd>⇧←</kbd> <kbd>⇧→</kbd></dt><dd>Move the step left / right</dd>
 					<dt><kbd>⌥→</kbd> <kbd>⌥←</kbd></dt><dd>Add a step at the end / remove the last</dd>
-					<dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Jump to step</dd>
+					<dt><kbd>1</kbd>-<kbd>9</kbd></dt><dd>Jump to step</dd>
 					<dt><kbd>+</kbd> <kbd>Insert</kbd></dt><dd>Insert an empty step after</dd>
 					<dt><kbd>⌘D</kbd></dt><dd>Duplicate the step</dd>
 					<dt><kbd>⌘C</kbd> <kbd>⌘V</kbd></dt><dd>Copy the step / paste it over the current one</dd>
 					<dt><kbd>Delete</kbd></dt><dd>Delete the step</dd>
 					<dt><kbd>Space</kbd></dt><dd>Play / stop · <kbd>Esc</kbd> stops</dd>
-					<dt><kbd>⌘+</kbd> <kbd>⌘−</kbd> <kbd>⌘0</kbd></dt><dd>Zoom in / out / fit</dd>
+					<dt><kbd>⌘+</kbd> <kbd>⌘-</kbd> <kbd>⌘0</kbd></dt><dd>Zoom in / out / fit</dd>
 					<dt><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></dt><dd>Undo / redo</dd>
 					<dt><kbd>Delete</kbd> · Factory</dt><dd>Remove the selected grid border</dd>
 					<dt><kbd>Delete</kbd> · Envelopes</dt><dd>Remove the selected anchors</dd>
@@ -274,7 +274,7 @@
 					<option value="off">Names: off</option>
 				</select>
 			</label>
-			<button id="zoomOutBtn" class="icon-btn" aria-label="Zoom out" title="Zoom out (⌘−)"><svg class="icon"><use href="#i-minus"/></svg></button>
+			<button id="zoomOutBtn" class="icon-btn" aria-label="Zoom out" title="Zoom out (⌘-)"><svg class="icon"><use href="#i-minus"/></svg></button>
 			<output id="zoomReadout" title="Zoom, where 100% is the whole wall fitting the canvas">100%</output>
 			<button id="zoomInBtn" class="icon-btn" aria-label="Zoom in" title="Zoom in (⌘+)"><svg class="icon"><use href="#i-plus"/></svg></button>
 			<button id="zoomFitBtn" title="Fit the wall to the canvas (⌘0)">Fit</button>
@@ -598,7 +598,7 @@
 		<button id="addStepBtn" class="icon-btn" aria-label="Add step at the end" title="Add a step at the end (⌥→)"><svg class="icon"><use href="#i-plus"/></svg></button>
 		<!-- The sequence's length as a number: growing appends empty steps,
 		     shrinking asks first when it would drop steps that light slices. -->
-		<label id="stepCountLabel" title="Number of steps (1–1024)">
+		<label id="stepCountLabel" title="Number of steps (1-1024)">
 			<span class="step-count-word">Steps</span>
 			<input type="number" id="stepCountInput" min="1" max="1024" step="1" value="1" aria-label="Number of steps">
 		</label>
@@ -666,7 +666,7 @@
 	<span class="field-label">Saves to</span>
 	<span id="exportInfo"></span>
 	<button id="setFolderBtn" title="Where the exported PNGs go"><svg class="icon"><use href="#i-folder"/></svg>Change folder…</button>
-	<button id="savePixelmapBtn" class="primary" title="Export PNG — one per screen in Output view"><svg class="icon"><use href="#i-export"/></svg>Export PNG</button>
+	<button id="savePixelmapBtn" class="primary" title="Export PNG - one per screen in Output view"><svg class="icon"><use href="#i-export"/></svg>Export PNG</button>
 </div>
 
 <!-- The status line, Arena's bottom line: what Resolume plays (and, in Hold,
@@ -679,7 +679,7 @@
 
 <!-- pixelmap.js and inspector.js define the schema and the renderer; app.js
      wires them to the canvas and the toolbar. Load order only matters for
-     top-level `const`s (POSITIONS, PIXELMAP_SCHEMA, …) — every function is
+     top-level `const`s (POSITIONS, PIXELMAP_SCHEMA, …) - every function is
      hoisted, so the cross-references between the files resolve at call time
      regardless. factory.js, envelopes.js, directions.js, monitor.js and
      import.js must come BEFORE app.js: its
