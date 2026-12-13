@@ -766,6 +766,11 @@ let stickyProjectsWarning = '';
 // Zeton zasilne seje (glej loadState), prazen v normalni seji.
 let emergencyToken = '';
 
+// Server je trajno zavrnil shranjevanje te zasilne seje (refused:
+// "emergency"): datoteko je medtem spremenil nekdo drug. Ponovni poskusi
+// (pollLiveMtime vsakih 5 s) bi bili samo se zavrnjeni, zato nehamo.
+let emergencyRefused = false;
+
 // Neprazen razlog, ko odjemalec sam ne sme shraniti nicesar: datoteka
 // projektov je bila ob nalaganju neberljiva ali je ni bilo mogoce preimenovati.
 // Ne zanasa se na server: ko datoteka spet postane berljiva, bi naslednje
@@ -773,6 +778,8 @@ let emergencyToken = '';
 // Nadaljuje se samo s ponovnim nalaganjem urejevalnika.
 function savingBlockedReason()
 {
+	if( emergencyRefused )
+		return 'saving is blocked: ChaserProjects.json was changed outside this emergency session (restored, repaired, or saved by another editor window) - reload the editor';
 	if( !projectsCorrupt )
 		return '';
 	const kind = projectsProblemKind( projectsCorrupt );
@@ -805,14 +812,14 @@ function warnProjectsCorrupt( info, whenSaving )
 		what = 'ChaserProjects.json exists but could not be read.';
 		where = 'The file was NOT renamed or changed.';
 		then = 'The editor shows a single "Default" project rebuilt from ChaserSequences.json, but saving is BLOCKED until the file can be read again ' +
-			'(check its permissions, or download it if it lives in iCloud). Then reopen the editor.';
+			'(check its permissions, or download it if it lives in iCloud). Close the editor before you fix the file, then reopen it.';
 		stickyProjectsWarning = 'Projects file unreadable - saving blocked';
 	}
 	else if( kind === 'renameFailed' )
 	{
 		what = 'ChaserProjects.json is corrupt and could not be renamed to a backup copy.';
 		where = `Rename error: ${ info.renameError || 'unknown' }\nThe file was NOT changed.`;
-		then = 'Saving is BLOCKED so nothing can overwrite it. Move or repair the file by hand, then reopen the editor.';
+		then = 'Saving is BLOCKED so nothing can overwrite it. Close the editor, move or repair the file by hand, then reopen the editor.';
 		stickyProjectsWarning = 'Projects file corrupt - saving blocked';
 	}
 	else
@@ -824,7 +831,7 @@ function warnProjectsCorrupt( info, whenSaving )
 		then = ( whenSaving
 			? 'Your current editor state was saved as a new file.'
 			: 'The editor rebuilt a single "Default" project from ChaserSequences.json. It is NOT saved yet; your first edit will create a new ChaserProjects.json. Your other projects are only in the kept copy.' ) +
-			'\n\nOld "ChaserSequences - <name>.json" files are not deleted while that copy sits next to ChaserProjects.json. Delete or move the copy once you have recovered what you need.';
+			'\n\nOld "ChaserSequences - <name>.json" files are not deleted while that copy sits next to ChaserProjects.json. Delete or move the copy once you have recovered what you need.\n\nClose the editor before you restore or merge projects from the copy into ChaserProjects.json; an open emergency editor refuses to save over a file changed behind its back.';
 		stickyProjectsWarning = `Projects file was corrupt - kept as ${ String( info.backup ).split( /[\\/]/ ).pop() }`;
 	}
 	console.warn( `${ what } ${ reason } ${ info.backup || '' }` );
@@ -905,9 +912,10 @@ async function saveState()
 	// empty -- loadState() always produces at least one, and deleting the last
 	// project is refused -- so zero means "not loaded", every time.
 	// Blokirano zaradi datoteke projektov: glasno, z lepljivim "Not saved".
+	// unsavedChanges se tu ne spreminja: ce urejanja ni bilo, ga ni (sicer bi
+	// preklop na Live spraseval o neobjavljenih spremembah, ki jih ni).
 	if( savingBlockedReason() )
 	{
-		unsavedChanges = true;
 		showSaveError( savingBlockedReason() );
 		return false;
 	}
@@ -980,6 +988,8 @@ async function saveState()
 			{
 				const data = await res.json();
 				detail = data && data.error ? String( data.error ) : '';
+				if( data && data.refused === 'emergency' )
+					emergencyRefused = true;
 			}
 			catch ( e )
 			{

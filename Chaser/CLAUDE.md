@@ -285,6 +285,24 @@ every other project. Now:
     restored", and holds up when several saves of one session are in flight
     at once. The first save after a reload (normal session, no token) drops
     the stamp.
+  - **The stamp alone is not enough**: a user who pastes projects back into
+    the live, stamped file while the editor is still open keeps the stamp.
+    So the server also keeps `_emergency_writes` (token -> sha256 of the
+    content this session last wrote) in memory and refuses when the file on
+    disk no longer hashes to that. After a server restart the map is empty,
+    so an emergency session can no longer prove the file is its own and is
+    refused too (safer than overwriting).
+  - Every such refusal is a 409 with `refused: "emergency"` and the text
+    "ChaserProjects.json was changed outside this emergency session
+    (restored, repaired, or saved by another editor window); reload the
+    editor". The client then sets `emergencyRefused`, `savingBlockedReason()`
+    reports it, and nothing is POSTed again (`pollLiveMtime`'s 5 s retry used
+    to re-send the refused save forever, logging each time). The blocked path
+    no longer sets `unsavedChanges` by itself, so switching to Live does not
+    ask about unpublished changes that do not exist.
+  - **Close the editor before repairing or restoring the projects file.** The
+    alerts say so; an open emergency editor refuses to save over a file
+    changed behind its back, and reloading picks the repaired file up.
 - The warning line stays visible: `warnProjectsCorrupt()` sets
   `stickyProjectsWarning`, and `flashSaved()` keeps it in the status line
   (`... (Saved hh:mm:ss)`) until the page is reloaded.

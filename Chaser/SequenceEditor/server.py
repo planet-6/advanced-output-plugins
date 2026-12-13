@@ -31,6 +31,7 @@ Usage:
 import argparse
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
@@ -588,6 +589,22 @@ def load_sequences(path):
 # zapisa ene shranitve skupaj) in med tem klice save_json in
 # preserve_corrupt_projects, ki jo vzameta tudi sama; zato RLock.
 _write_lock = threading.RLock()
+
+# Zasilne seje: zeton -> sha256 vsebine, ki jo je ta seja nazadnje zapisala v
+# datoteko projektov. Zig v datoteki sam ne zadosca: ce uporabnik prilepi
+# svoje projekte v zigosano datoteko, medtem ko je urejevalnik se odprt, zig
+# ostane, in naslednje shranjevanje bi prepisalo njegovo zdruzitev. Samo v
+# pomnilniku: po ponovnem zagonu streznika zasilna seja ne more vec dokazati,
+# da je datoteka njena, in je zavrnjena (varneje kot prepisati).
+_emergency_writes = {}
+
+
+def file_sha256(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
 
 
 def save_json(path, data):
@@ -1181,13 +1198,21 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             # ki jo odjemalec neha posiljati) zdrzi tudi hkratna shranjevanja.
             token = data.get("emergencyToken")
             token = token if isinstance(token, str) and token else ""
+            # Poleg ziga mora biti vsebina natanko tista, ki jo je ta seja
+            # nazadnje zapisala (_emergency_writes), sicer jo je nekdo medtem
+            # spremenil -- tudi rocna zdruzitev v zigosani datoteki.
             if token:
                 on_disk, disk_status, _disk_reason = read_projects_file(projects_path)
-                if disk_status == "ok" and on_disk.get("emergencySession") != token:
-                    print(f"Chaser editor: refusing an emergency-session save over a valid {projects_path} restored while the editor was open", file=sys.stderr)
+                if disk_status == "ok" and (
+                    on_disk.get("emergencySession") != token
+                    or _emergency_writes.get(token) != file_sha256(projects_path)
+                ):
+                    print(f"Chaser editor: refusing an emergency-session save: {projects_path} was changed outside this session", file=sys.stderr)
                     return {
-                        "error": "ChaserProjects.json became readable again (or was restored) while this editor showed an "
-                        "emergency project; not overwriting it - reload the editor",
+                        "error": "ChaserProjects.json was changed outside this emergency session (restored, repaired, "
+                        "or saved by another editor window); reload the editor",
+                        # Odjemalec po tem neha poskusati (trajna zavrnitev).
+                        "refused": "emergency",
                     }, 409
 
             # Refuse to write an empty project list over a real one. The editor
@@ -1242,6 +1267,8 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             if token:
                 editor_file["emergencySession"] = token
             save_json(projects_path, editor_file)
+            if token:
+                _emergency_writes[token] = file_sha256(projects_path)
             # Po obnovi iz pokvarjene datoteke stare datoteke po projektih
             # ostanejo, dokler ob njej lezi kopija .corrupt-* (glej
             # leftovers_protected), in niso "pending".
