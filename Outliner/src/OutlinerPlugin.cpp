@@ -563,6 +563,16 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -589,17 +599,17 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "Outliner: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the clip passes through" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "Outliner: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -1089,7 +1099,11 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		                        ? ( "Outliner: all " + std::to_string( allSlicesFromFile.size() ) +
 		                            " loaded slices are hidden in the editor; no outline is drawn" )
 		                              .c_str()
-		                        : "Outliner: slices visible again (no longer all hidden)" );
+		                        : ( chosenView ? "Outliner: view '" + chosenView->name + "' selected (left All with every slice hidden); " +
+		                                             std::to_string( totalSlots ) + " slice(s) in it"
+		                                       : allSlicesFromFile.empty() ? std::string( "Outliner: no slices loaded any more (were all hidden); the clip passes through" )
+		                                                                   : std::string( "Outliner: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
 	}
 	const bool drawNothing = totalSlots == 0 && ( chosenView || allSlicesHidden );
 

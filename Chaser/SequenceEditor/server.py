@@ -584,7 +584,9 @@ def load_sequences(path):
 # Ena kljucavnica za vse zapise in za preimenovanje pokvarjene datoteke.
 # ThreadingHTTPServer obdela vsako zahtevo v svoji niti, zato lahko dve
 # shranjevanji (debounce in eksplicitno, ali beacon ob zapiranju) tecejo
-# hkrati. RLock, ker save_json klice tudi koda, ki kljucavnico ze drzi.
+# hkrati. POST /api/state jo drzi cez celoten beri-spremeni-zapisi (oba
+# zapisa ene shranitve skupaj) in med tem klice save_json in
+# preserve_corrupt_projects, ki jo vzameta tudi sama; zato RLock.
 _write_lock = threading.RLock()
 
 
@@ -707,13 +709,16 @@ def read_json_or_none(path):
         return None
 
 
-def pending_plugin_files(sequences_path, plugin, project_plugins):
+def pending_plugin_files(sequences_path, plugin, project_plugins, prune=True):
     """File names whose content on disk differs from what a publish would
     write right now -- i.e. what Hold is holding back.
 
     Compared as parsed JSON, not as bytes or as an edit counter: undoing back
     to the published state then honestly reports nothing pending, and the
-    answer survives a relaunch because it is read off the files themselves."""
+    answer survives a relaunch because it is read off the files themselves.
+
+    prune=False (glej leftovers_protected): datoteke, ki jih objava ne bi
+    pobrisala, tudi niso "pending", sicer bi Hold za vedno kazal zadrzano."""
     pending = []
     if read_json_or_none(sequences_path) != plugin:
         pending.append(os.path.basename(sequences_path))
@@ -724,7 +729,7 @@ def pending_plugin_files(sequences_path, plugin, project_plugins):
             pending.append(file_name)
     # A file a publish would PRUNE (project deleted or unticked) is pending too.
     try:
-        existing = os.listdir(directory)
+        existing = os.listdir(directory) if prune else []
     except OSError:
         existing = []
     for file_name in sorted(existing):
@@ -733,7 +738,7 @@ def pending_plugin_files(sequences_path, plugin, project_plugins):
     return pending
 
 
-def write_per_project_sequences(sequences_path, project_plugins, healthy):
+def write_per_project_sequences(sequences_path, project_plugins, healthy, prune=True):
     """One ChaserSequences file per project, so a plugin instance can be
     pointed at a project other than the one the editor happens to have open.
 
@@ -767,6 +772,11 @@ def write_per_project_sequences(sequences_path, project_plugins, healthy):
     for file_name, payload in wanted.items():
         save_json(os.path.join(directory, file_name), payload)
 
+    # Po obnovi iz pokvarjene datoteke projektov se nic ne brise (glej
+    # leftovers_protected).
+    if not prune:
+        return
+
     # Drop files for projects that no longer exist. Safe because they are
     # purely derived from ChaserProjects.json -- deleting a project in the
     # editor is already an explicit, confirmed action, and leaving the file
@@ -786,17 +796,24 @@ def write_per_project_sequences(sequences_path, project_plugins, healthy):
 def read_projects_file(path):
     """Prebere datoteko projektov in pove, v kaksnem stanju je.
 
-    Vrne (data, status, reason): status je "ok", "missing" ali "corrupt".
-    Prej je load_projects vrnil None za oboje, manjkajoco in pokvarjeno
-    datoteko, odjemalec pa je pokvarjeno "migriral" v en sam projekt Default
-    in ga shranil cez -- vse ostale projekte je tiho izbrisal."""
+    Vrne (data, status, reason): status je "ok", "missing", "corrupt" ali
+    "unreadable". Prej je load_projects vrnil None za oboje, manjkajoco in
+    pokvarjeno datoteko, odjemalec pa je pokvarjeno "migriral" v en sam
+    projekt Default in ga shranil cez -- vse ostale projekte je tiho izbrisal.
+
+    Pokvarjena je SAMO vsebina (neveljaven JSON, neveljavni bajti, napacna
+    oblika). OSError (ni dovoljenja, EIO, datoteka iz iCloud se ni prenesena)
+    je "unreadable": datoteka je morda povsem v redu, zato se je ne sme
+    preimenovati ne prepisati."""
     if not os.path.exists(path):
         return None, "missing", ""
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         return None, "corrupt", f"{type(exc).__name__}: {exc}"
+    except OSError as exc:
+        return None, "unreadable", f"{type(exc).__name__}: {exc}"
     if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
         return None, "corrupt", "not an object with a 'projects' list"
     return data, "ok", ""
@@ -828,6 +845,18 @@ def corrupt_backups(path):
     return [os.path.join(directory, n) for n in sorted(names, reverse=True)]
 
 
+def leftovers_protected(projects_path):
+    """Ali so stare "ChaserSequences - <ime>.json" zascitene pred brisanjem.
+
+    Po okvari datoteke projektov so te datoteke morda edina preostala kopija
+    sekvenc ostalih projektov. Brisanje (prune) zato pocaka, dokler ob
+    datoteki projektov lezi katerakoli kopija "<ime>.corrupt-*": ko jo
+    uporabnik izbrise ali premakne, je to njegova potrditev, da je obnovil,
+    kar je potreboval. Brez stanja v pomnilniku, zato velja tudi cez
+    ponovne zagone."""
+    return bool(corrupt_backups(projects_path))
+
+
 def preserve_corrupt_projects(path):
     """Ce je datoteka projektov pokvarjena, jo preimenuje v
     "<ime>.corrupt-<YYYYmmdd-HHMMSS>" (nic se ne izbrise) in vrne
@@ -849,15 +878,21 @@ def preserve_corrupt_projects(path):
             os.replace(path, backup)
         except OSError as exc:
             print(f"Chaser editor: projects file {path} is CORRUPT ({reason}) and could not be renamed: {exc}", file=sys.stderr)
-            return {"backup": "", "reason": reason, "renameError": str(exc)}
+            return {"kind": "renameFailed", "backup": "", "reason": reason, "renameError": str(exc)}
         print(f"Chaser editor: projects file {path} is CORRUPT ({reason}); kept as {backup}", file=sys.stderr)
-        return {"backup": backup, "reason": reason}
+        return {"kind": "corrupt", "backup": backup, "reason": reason}
 
 
 def projects_problem(path):
     """Za GET /api/state: ali mora odjemalec pokazati opozorilo o pokvarjeni
     datoteki. Pokvarjeno datoteko najprej ohrani (preimenuje), nato porocilo
-    o najnovejsi kopiji, dokler nova datoteka projektov se ne obstaja."""
+    o najnovejsi kopiji, dokler nova datoteka projektov se ne obstaja.
+    Neberljive datoteke se ne dotakne. "kind" je "unreadable",
+    "renameFailed" ali "corrupt"."""
+    _data, status, reason = read_projects_file(path)
+    if status == "unreadable":
+        print(f"Chaser editor: projects file {path} is UNREADABLE ({reason}); not touching it, saving is refused", file=sys.stderr)
+        return {"kind": "unreadable", "backup": "", "reason": reason}
     preserved = preserve_corrupt_projects(path)
     if preserved:
         return preserved
@@ -865,7 +900,7 @@ def projects_problem(path):
         return None
     backups = corrupt_backups(path)
     if backups:
-        return {"backup": backups[0], "reason": "an earlier start found the projects file corrupt"}
+        return {"kind": "corrupt", "backup": backups[0], "reason": "an earlier start found the projects file corrupt"}
     return None
 
 
@@ -988,12 +1023,14 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                 # Najprej ohrani pokvarjeno datoteko (preimenuj), sele nato
                 # beri: tako je "projects" null za pokvarjeno datoteko, a
                 # "projectsCorrupt" odjemalcu pove, da to NI prvi zagon.
-                problem = projects_problem(projects_path)
+                with _write_lock:
+                    problem = projects_problem(projects_path)
+                    loaded = load_projects(projects_path)
                 self._send_json(
                     {
-                        "projects": load_projects(projects_path),
-                        # Ni null samo, ko je bila datoteka projektov
-                        # pokvarjena: {backup, reason}. Odjemalec takrat
+                        "projects": loaded,
+                        # Ni null samo, ko je z datoteko projektov kaj
+                        # narobe: {kind, backup, reason}. Odjemalec takrat
                         # glasno opozori in ne shrani sam od sebe.
                         "projectsCorrupt": problem,
                         # Only meaningful when "projects" is null: the client
@@ -1101,6 +1138,39 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             if not isinstance(plugin.get("hiddenSlices"), list):
                 plugin["hiddenSlices"] = []
 
+            # Celoten beri-spremeni-zapisi pod eno kljucavnico: oba zapisa ene
+            # shranitve (datoteka projektov in ChaserSequences.json) se tako
+            # ne prepleteta z drugo hkratno shranitvijo.
+            with _write_lock:
+                reply, status = self._save_state_locked(data, projects, plugin)
+            self._send_json(reply, status=status)
+
+        def _save_state_locked(self, data, projects, plugin):
+            """Telo POST /api/state; klicatelj drzi _write_lock. Vrne
+            (odgovor, HTTP status)."""
+            # Neberljiva datoteka (dovoljenja, EIO, iCloud) je morda povsem v
+            # redu: ne preimenujemo je in ne pisemo cez njo.
+            _existing, file_status, file_reason = read_projects_file(projects_path)
+            if file_status == "unreadable":
+                problem = {"kind": "unreadable", "backup": "", "reason": file_reason}
+                return {
+                    "error": f"ChaserProjects.json exists but cannot be read ({file_reason}); not overwriting it",
+                    "projectsCorrupt": problem,
+                }, 409
+
+            # Datoteka se je pokvarila, medtem ko je bil urejevalnik odprt (ali
+            # jo je pokvaril kdo drug): pred pisanjem jo ohrani kot kopijo.
+            # Stanje v urejevalniku je novejse od tistega na disku, zato se
+            # shranjevanje nadaljuje, a nic ni tiho prepisano. Ce preimenovanje
+            # ne uspe, se NE pise: sicer bi prepisali edino kopijo.
+            preserved = preserve_corrupt_projects(projects_path)
+            if preserved and not preserved.get("backup"):
+                return {
+                    "error": "ChaserProjects.json is corrupt and could not be renamed to a backup "
+                    f"({preserved.get('renameError', '')}); not overwriting it",
+                    "projectsCorrupt": preserved,
+                }, 409
+
             # Refuse to write an empty project list over a real one. The editor
             # never legitimately has zero projects -- it always loads or
             # migrates at least one, and deleting the last is refused -- so an
@@ -1109,18 +1179,8 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             # Chaser/CLAUDE.md); the client now guards it too, and this is the
             # second lock on the same door, because the cost of being wrong
             # here is somebody's whole show.
-            # Datoteka se je pokvarila, medtem ko je bil urejevalnik odprt (ali
-            # jo je pokvaril kdo drug): pred pisanjem jo ohrani kot kopijo.
-            # Stanje v urejevalniku je novejse od tistega na disku, zato se
-            # shranjevanje nadaljuje, a nic ni tiho prepisano.
-            preserved = preserve_corrupt_projects(projects_path)
-
             if not projects and load_projects(projects_path):
-                self._send_json(
-                    {"error": "refusing to overwrite existing projects with an empty list"},
-                    status=409,
-                )
-                return
+                return {"error": "refusing to overwrite existing projects with an empty list"}, 409
 
             # Live / Hold. `publish` false = Hold: the editor's own file is
             # written (nothing typed is ever lost) but the files Resolume
@@ -1158,13 +1218,17 @@ def make_handler(screensetup_path, sequences_path, projects_path):
             if envelopes is not None:
                 editor_file["envelopes"] = envelopes
             save_json(projects_path, editor_file)
+            # Po obnovi iz pokvarjene datoteke stare datoteke po projektih
+            # ostanejo, dokler ob njej lezi kopija .corrupt-* (glej
+            # leftovers_protected), in niso "pending".
+            prune = not leftovers_protected(projects_path)
             if publish:
                 save_json(sequences_path, plugin)
                 # A non-empty project list is the "this save came from a loaded
                 # editor" signal; the per-project list itself may legitimately be
                 # empty when nothing is ticked for the plugins.
-                write_per_project_sequences(sequences_path, data.get("projectPlugins"), healthy=bool(projects))
-            self._send_json(
+                write_per_project_sequences(sequences_path, data.get("projectPlugins"), healthy=bool(projects), prune=prune)
+            return (
                 {
                     "ok": True,
                     # Says this server stores envelopes. A page newer than the
@@ -1173,11 +1237,12 @@ def make_handler(screensetup_path, sequences_path, projects_path):
                     "envelopes": True,
                     "published": publish,
                     "publishedProject": published_project,
-                    "pending": pending_plugin_files(sequences_path, plugin, data.get("projectPlugins")),
+                    "pending": pending_plugin_files(sequences_path, plugin, data.get("projectPlugins"), prune=prune),
                     # Ni null, ce je bila datoteka na disku pokvarjena in je
                     # bila pred tem zapisom ohranjena kot kopija.
                     "projectsCorrupt": preserved,
-                }
+                },
+                200,
             )
 
         def log_message(self, fmt, *args):

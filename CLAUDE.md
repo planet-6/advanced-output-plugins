@@ -291,15 +291,20 @@ now leaves its own log line, so it can't pass for a valid empty result:
 - a `presetFile` pointer whose preset is in neither folder (or is not valid
   XML): `ParseScreenSetupXml` still returns true with no slices, and fills the
   optional `MissingPresetInfo` (preset name + the paths tried). The plugin logs
-  `<Plugin>: preset '<name>' (presetFile in …) not found in <paths> -- 0
-  slices, …` and, while it is missing, checks those paths at most once a
-  second, so the wall comes back on its own when the preset appears;
+  `<Plugin>: preset '<name>' (presetFile in …) not found (or not valid XML)
+  in <paths> -- 0 slices, …` and, while it is missing, checks those paths at
+  most once a second, so the wall comes back on its own when the preset
+  appears. The mtimes it compares against are taken **before** the parse
+  (`min()` for paths not known yet), so a preset created between the parser's
+  probe and the snapshot is still noticed on the next check;
 - an unparseable screen setup: `<Plugin>: screensetup PARSE FAILED: <path>`;
 - an unparseable `ChaserSequences.json`: `<Plugin>: sequence file PARSE
   FAILED: <path>` instead of `loaded 0 sequence(s)` (Wiper also logs
-  `directions PARSE FAILED`);
-- `InitGL` logs the vert/frag byte counts before compiling, then `InitGL
-  FAILED -- …` on either failure path.
+  `directions PARSE FAILED`, Outliner `slice directions PARSE FAILED`, each
+  once);
+- every slice plugin and slice blend logs the vert/frag byte counts in
+  `InitGL` before compiling, then `InitGL FAILED -- …` on either failure path
+  (MaskBlend, which reads no slices, is not part of this).
 
 ## Composition coordinates are top-left, OpenGL's `uv` is bottom-left
 
@@ -363,6 +368,20 @@ sequences and treat it as one step holding every slice (gate 1 in Chaser;
 every slice wipes in Wiper; nothing is delayed in Delayer), the same meaning
 as Outliner's and Tiler's permanent first entry. Adding the effect therefore
 masks the clip to the wall instead of blacking it out.
+
+**Hiding every slice is not "nothing loaded" (fixed in all eleven slice
+plugins and blends, 2026-12-13).** With slices loaded but every one hidden in
+the editor (on `All`; a custom view already had this guard), the visible list
+is empty, and `SliceCount 0` would trigger the shader's deliberate "nothing
+loaded" passthrough (the whole clip, or all-wet in a blend). Each plugin now
+uploads one never-hit column (a 1 px quad off the canvas, or an inside-out
+bounding box in Tiler/Sampler) with `SliceCount 1`, so every pixel takes the
+ordinary "outside every slice" path: exactly what one hidden slice already
+does in that plugin (black or Show Original in Chaser, Bumper, Random,
+Outliner, Tiler, Sampler, Wiper; nothing shown in Delayer; dry in the blends).
+The transition is logged once (`<Plugin>: all N loaded slices are hidden …`)
+and the status file carries `allHidden: 1`. "Nothing loaded" keeps the
+passthrough.
 
 ## `SetParamRange` means the parameter speaks REAL units, not normalised
 

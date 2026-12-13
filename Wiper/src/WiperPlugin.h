@@ -117,6 +117,9 @@ private:
 	std::vector< SliceDirection >                        cachedDirections;
 	std::unordered_map< std::string, WiperDirection >    directionBySlice;
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite", da gre prehod
+	// v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
 
 	std::vector< std::string > lastDropdownNames;
 	std::string                lastSelectedSequenceName;

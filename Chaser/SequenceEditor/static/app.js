@@ -747,30 +747,70 @@ function scheduleSave()
 // gated on it -- see saveState().
 let stateLoaded = false;
 
-// {backup, reason} ko je bil ChaserProjects.json ob nalaganju pokvarjen (server
-// ga je ohranil kot "<ime>.corrupt-<cas>"), sicer null.
+// {kind, backup, reason} ko je bilo z ChaserProjects.json ob nalaganju kaj
+// narobe, sicer null. kind: "corrupt" (server ga je ohranil kot
+// "<ime>.corrupt-<cas>"), "renameFailed" (pokvarjen, preimenovanje ni uspelo)
+// ali "unreadable" (obstaja, a ga ni mogoce prebrati). V zadnjih dveh primerih
+// server zavrne vsako shranjevanje (409), zato se nic ne prepise.
 let projectsCorrupt = null;
 
-// Glasno opozorilo o pokvarjeni datoteki projektov: dialog in trajna vrstica
-// stanja. Uporabnik mora vedeti, da so projekti v kopiji, ne v urejevalniku.
+// Besedilo v vrstici stanja, ki ga "Saved" ne sme izbrisati (flashSaved ga
+// doda), dokler se stran ne nalozi znova.
+let stickyProjectsWarning = '';
+
+function projectsProblemKind( info )
+{
+	// Starejsi server ne poslje "kind".
+	if( info.kind === 'unreadable' || info.kind === 'renameFailed' || info.kind === 'corrupt' )
+		return info.kind;
+	return info.backup ? 'corrupt' : 'renameFailed';
+}
+
+// Glasno opozorilo o datoteki projektov: dialog in trajna vrstica stanja.
+// Besedilo mora povedati natanko, kaj se je zgodilo z datoteko.
 function warnProjectsCorrupt( info, whenSaving )
 {
-	const where = info.backup ? `It was kept as:\n${ info.backup }` : `It could NOT be renamed (${ info.renameError || 'unknown error' }); nothing was overwritten.`;
-	const what = whenSaving
-		? 'ChaserProjects.json on disk was corrupt when the editor saved.'
-		: 'ChaserProjects.json was corrupt and could not be loaded.';
-	const then = whenSaving
-		? 'Your current editor state was saved as a new file.'
-		: 'The editor rebuilt a single "Default" project from ChaserSequences.json. It is NOT saved yet; your first edit will create a new ChaserProjects.json. Your other projects are only in the kept copy.';
-	console.warn( `${ what } ${ info.reason || '' } ${ info.backup || '' }` );
+	const kind = projectsProblemKind( info );
+	const reason = info.reason || 'unknown';
+	let what;
+	let where;
+	let then;
+	if( kind === 'unreadable' )
+	{
+		what = 'ChaserProjects.json exists but could not be read.';
+		where = 'The file was NOT renamed or changed.';
+		then = 'The editor shows a single "Default" project rebuilt from ChaserSequences.json, but saving is BLOCKED until the file can be read again ' +
+			'(check its permissions, or download it if it lives in iCloud). Then reopen the editor.';
+		stickyProjectsWarning = 'Projects file unreadable - saving blocked';
+	}
+	else if( kind === 'renameFailed' )
+	{
+		what = 'ChaserProjects.json is corrupt and could not be renamed to a backup copy.';
+		where = `Rename error: ${ info.renameError || 'unknown' }\nThe file was NOT changed.`;
+		then = 'Saving is BLOCKED so nothing can overwrite it. Move or repair the file by hand, then reopen the editor.';
+		stickyProjectsWarning = 'Projects file corrupt - saving blocked';
+	}
+	else
+	{
+		what = whenSaving
+			? 'ChaserProjects.json on disk was corrupt when the editor saved.'
+			: 'ChaserProjects.json was corrupt and could not be loaded.';
+		where = `It was kept as:\n${ info.backup }`;
+		then = ( whenSaving
+			? 'Your current editor state was saved as a new file.'
+			: 'The editor rebuilt a single "Default" project from ChaserSequences.json. It is NOT saved yet; your first edit will create a new ChaserProjects.json. Your other projects are only in the kept copy.' ) +
+			'\n\nOld "ChaserSequences - <name>.json" files are not deleted while that copy sits next to ChaserProjects.json. Delete or move the copy once you have recovered what you need.';
+		stickyProjectsWarning = `Projects file was corrupt - kept as ${ String( info.backup ).split( /[\\/]/ ).pop() }`;
+	}
+	console.warn( `${ what } ${ reason } ${ info.backup || '' }` );
 	const line = document.getElementById( 'saveState' );
 	if( line )
 	{
-		line.textContent = info.backup ? `Projects file was corrupt - kept as ${ info.backup.split( /[\\/]/ ).pop() }` : 'Projects file is corrupt - not overwritten';
-		line.title = info.backup || '';
+		line.textContent = stickyProjectsWarning;
+		line.title = info.backup || reason;
 		line.classList.add( 'error' );
 	}
-	return uiAlert( `${ what }\n\n${ where }\n\nReason: ${ info.reason || 'unknown' }\n\n${ then }` );
+	return uiAlert( `${ what }\n\n${ where }\n\nReason: ${ reason }\n\n${ then }` );
 }
 
 // The one place the write guard lives, so the pagehide beacon below cannot
@@ -801,10 +841,7 @@ function statePayload()
 		plugin: pluginPayload(),
 		// One file per project as well, so a plugin instance can be
 		// pointed at a project other than the one open here.
-		// Po pokvarjeni datoteki projektov null (ne []): server takrat ne
-		// pobrise starih "ChaserSequences - <ime>.json", ki so morda edina
-		// preostala kopija ostalih projektov.
-		projectPlugins: projectsCorrupt ? null : allProjectPayloads(),
+		projectPlugins: allProjectPayloads(),
 		// The curves, once: the editor's own form for ChaserProjects.json,
 		// and the 256 samples server.py merges into every plugin file.
 		envelopes: state.envelopes,
@@ -953,6 +990,12 @@ function flashSaved()
 	line.textContent = `Saved ${ pad( now.getHours() ) }:${ pad( now.getMinutes() ) }:${ pad( now.getSeconds() ) }`;
 	line.title = '';
 	line.classList.remove( 'error' );
+	// Opozorilo o datoteki projektov ostane vidno tudi po uspesnem shranjevanju.
+	if( stickyProjectsWarning )
+	{
+		line.textContent = `${ stickyProjectsWarning } (${ line.textContent })`;
+		line.classList.add( 'error' );
+	}
 }
 
 // Sticky, unlike "Saved": it stays until a save actually lands, because the

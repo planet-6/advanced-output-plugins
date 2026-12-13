@@ -96,7 +96,9 @@ once.
   `SliceCount 1`, so every pixel takes the "outside every slice" path (Show
   Original or black). No shader change. Logged once per transition (`Delayer:
   all N loaded slices are hidden in the editor; ...` / `slices visible again`);
-  the status file carries `allHidden: 1` while it holds.
+  the status file carries `allHidden: 1` while it holds. Leaving the state logs `slices visible again` only when slices really became
+  visible; if the screen setup dropped to 0 slices instead, it logs `no slices
+  loaded any more (were all hidden); the clip passes through`.
 - **A history slot that can't be located shows the live frame, loudly.** If
   `LocateSlot` ever fails for a slice's frame (a slot past the allocated
   chunks; it should not happen), the slice still falls back to the live frame,
@@ -108,7 +110,7 @@ once.
   screensetup file that is not valid XML logs `Delayer: screensetup PARSE FAILED:
   <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
   preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
-  logs `Delayer: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  logs `Delayer: preset '<name>' (presetFile in <file>) not found (or not valid XML) in <both paths>`
   (from `MissingPresetInfo`, the optional last argument of the parser copy). A
   sequence file that fails to parse logs `Delayer: sequence file PARSE FAILED: <file>`
   instead of the old `loaded 0 sequence(s)`, which a valid empty file also
@@ -119,7 +121,12 @@ once.
   `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
   appears or changes, so saving the preset in Arena brings the slices back
   without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
-  keeps a present-but-broken file from reparsing every second.
+  keeps a present-but-broken file from reparsing every second. The mtimes
+  stored are the ones taken **before** the parse (the parser probes the same
+  paths, so a snapshot taken after it would miss a preset created in between);
+  when the paths were not known before (first parse, or a different preset
+  name), `min()` is stored, so a file that exists by the next poll is reparsed
+  once.
 
 ## Units and time
 
@@ -361,15 +368,19 @@ the measured frame rate, Beats with the host BPM), and `unit` = the Unit
 dropdown's label (`Frames`/`Seconds`/`Beats`). No step fields: Delayer has no
 step.
 
-`effectiveDelay` (added 2026-12-13) is the delay in seconds a slice at
-**fraction 1** (the last step of a multi-step sequence) actually gets right
-now, i.e. the depth the history really holds for the requested Delay: now minus the capture time of the frame the
-per-slice code picks at fraction 1 (Frames: `FrameAge`, Seconds/Beats:
-`AgeForTime`), clamped to the oldest frame held. It is below `delay` while the
-history is not deep enough yet (just added, just reset, capped by the VRAM
-budget, or after an allocation failure), and 0 with one frame or none. It is
-computed by `delay::EffectiveDelaySeconds()` in `DelayMath`, unit-tested in
-`tools/test_delayer.cpp`. `delay` keeps its old meaning (the requested
+`effectiveDelay` (added 2026-12-13, fixed after review) is the delay in
+seconds the **most-delayed slice actually shows right now**. The per-slice
+loop records `maxFractionInUse`, the largest `StepFraction` among slices that
+are in some step, and `delay::EffectiveDelaySeconds()` takes now minus the
+capture time of the frame the same code picks at that fraction (Frames:
+`FrameAge`, Seconds/Beats: `AgeForTime`), clamped to the oldest frame held.
+So it is **0 when no slice is delayed**: no sequence, a one-step sequence
+(`StepFraction` is 0 there, every slice is live), every slice hidden, Delay 0,
+or one history frame or none. With a multi-step sequence it is below `delay`
+while the history is not deep enough yet (just added, just reset, capped by
+the VRAM budget, or after an allocation failure). The status block therefore
+runs after the per-slice loop. Unit-tested in `tools/test_delayer.cpp`
+(including the no-sequence and half-fraction cases). `delay` keeps its old meaning (the requested
 maximum) for compatibility. `allHidden: 1` appears only while every loaded
 slice is hidden.
 

@@ -58,9 +58,15 @@ ChaserBlend/CLAUDE.md → "Why no Scaling".
   first two comment lines changed.
 - Logging follows the root `CLAUDE.md` → "Fallbacks are loud": `RandomBlend:
   sequence file PARSE FAILED`, `RandomBlend: screensetup PARSE FAILED`, `RandomBlend: preset
-  '<name>' … not found in …` (re-checked once a second until it appears), and
+  '<name>' … not found (or not valid XML) in …` (re-checked once a second
+  until it appears), and
   `InitGL` logs the shader byte counts first (added 2026-12-13, as ChaserBlend
   already did).
+- **Every slice hidden** (`All` only; an empty custom view already had this, `drawNothing` covers both) uploads one never-hit column with
+  `SliceCount 1`, so every pixel is "outside every slice" = dry, exactly like
+  hiding the slices one by one. Before 2026-12-13 it fell into the shader's
+  "nothing loaded" case (wet everywhere, a plain crossfade). Logged once per
+  transition and reported as `allHidden: 1` in the status file.
 
 ## Verified without Resolume (`scratchpad/phaseD4/`, fake HOME)
 

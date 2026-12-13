@@ -116,6 +116,13 @@ shader's "nothing loaded" passthrough and flash the clip onto the wall. `All`
 with no slices loaded keeps the passthrough (the right failure mode for "no
 screen setup"). Same trick as Outliner/Tiler.
 
+**`All` with every slice hidden** takes the same path (since 2026-12-13;
+before, only a custom view did, and hide-all fell into the "nothing loaded"
+passthrough and showed the whole clip). It now looks exactly like hiding the
+slices one by one: no slice drawn, Show Original decides. Logged once per
+transition (`Sampler: all N loaded slices are hidden …`) and reported as
+`allHidden: 1` in the status file; `drawNothing` covers both cases.
+
 The sequence file is otherwise ignored: sequences and envelopes are parsed
 (the parser is the verbatim shared copy) and dropped. A missing sequence file
 is normal for Sampler and is not logged as a problem.

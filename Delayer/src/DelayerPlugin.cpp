@@ -273,6 +273,16 @@ void DelayerPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -298,17 +308,17 @@ void DelayerPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "Delayer: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the clip passes through" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "Delayer: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -839,7 +849,9 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		                        ? ( "Delayer: all " + std::to_string( allSlicesFromFile.size() ) +
 		                            " loaded slices are hidden in the editor; everything is drawn as outside (Show Original)" )
 		                              .c_str()
-		                        : "Delayer: slices visible again (no longer all hidden)" );
+		                        : ( allSlicesFromFile.empty() ? std::string( "Delayer: no slices loaded any more (were all hidden); the clip passes through" )
+		                                                      : std::string( "Delayer: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
 	}
 	if( byArea.size() > kMaxSlices )
 	{
@@ -878,30 +890,6 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	    ( chosen && chosenSlot < cachedStepSets.size() ) ? &cachedStepSets[ chosenSlot ] : nullptr;
 	const int stepCount = chosenSets ? std::max( 1, static_cast< int >( chosenSets->size() ) ) : 1;
 
-	// The Sequence Editor's monitor, at most once a second. "delay" is the
-	// current maximum delay in seconds whatever the unit (Frames convert with
-	// the measured frame rate, Beats with the host BPM); "unit" is the Unit
-	// dropdown's label.
-	// "effectiveDelay" (s) je zakasnitev, ki jo najgloblji korak res kaže:
-	// manj od "delay", dokler zgodovina ni dovolj globoka (pravkar dodana,
-	// Auto Reset, VRAM budget, neuspela alokacija). "delay" ostane zaradi
-	// združljivosti. "allHidden" samo, ko velja.
-	if( status.Due() )
-	{
-		static const char* const kUnitNames[] = { "Frames", "Seconds", "Beats" };
-		status.Add( "project", selectedProjectName );
-		status.Add( "sequence", StatusWriter::Pick( lastDropdownNames, sequenceIndex ) );
-		status.Add( "pattern", StatusWriter::Pick( lastPatternDropdownNames, patternIndex ) );
-		status.Add( "slices", totalSlots );
-		if( allSlicesHidden )
-			status.Add( "allHidden", 1 );
-		status.Add( "geometryFile", lastGeometryPath );
-		status.Add( "delay", maxDelaySeconds );
-		status.Add( "effectiveDelay", delay::EffectiveDelaySeconds( history, now, delayValue, unit, maxDelaySeconds ) );
-		status.Add( "unit", kUnitNames[ std::min( std::max( unitIndex, 0 ), 2 ) ] );
-		status.Commit();
-	}
-
 	// ---- Per slice: which past frame ----
 	std::vector< float > rowVerts01( static_cast< size_t >( std::max( totalSlots, 1 ) ) * 4, 0.0f );
 	std::vector< float > rowVerts23( rowVerts01.size(), 0.0f );
@@ -910,6 +898,7 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	int                  locateFailures = 0;// rezine, ki so zaradi LocateSlot pokazale živo sliko
 	int                  locateFailedSlot = -1;
 	int                  locateFailedAge  = 0;
+	float                maxFractionInUse = 0.0f;// največji delež zakasnitve med rezinami v kakšnem koraku
 
 	for( int i = 0; i < totalSlots; ++i )
 	{
@@ -941,6 +930,7 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		}
 
 		const float fraction = delay::StepFraction( position, stepCount );
+		maxFractionInUse     = std::max( maxFractionInUse, fraction );
 		int         age      = 0;
 		if( history.Size() > 1 )
 		{
@@ -971,6 +961,32 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		rowShow[ o + 2 ] = static_cast< float >( layer );
 		rowShow[ o + 3 ] = static_cast< float >( age );// diagnostics only
 		++delayedSlices;
+	}
+
+	// The Sequence Editor's monitor, at most once a second. "delay" is the
+	// current maximum delay in seconds whatever the unit (Frames convert with
+	// the measured frame rate, Beats with the host BPM); "unit" is the Unit
+	// dropdown's label.
+	// "effectiveDelay" (s) je zakasnitev, ki jo najgloblje zakasnjena rezina
+	// res kaže: manj od "delay", dokler zgodovina ni dovolj globoka (pravkar
+	// dodana, Auto Reset, VRAM budget, neuspela alokacija), in 0, ko ni
+	// zakasnjena nobena rezina (brez sekvence, en korak, vse skrite). Zato je
+	// ta blok za zanko po rezinah, ki določi maxFractionInUse. "delay"
+	// ostane zaradi združljivosti. "allHidden" samo, ko velja.
+	if( status.Due() )
+	{
+		static const char* const kUnitNames[] = { "Frames", "Seconds", "Beats" };
+		status.Add( "project", selectedProjectName );
+		status.Add( "sequence", StatusWriter::Pick( lastDropdownNames, sequenceIndex ) );
+		status.Add( "pattern", StatusWriter::Pick( lastPatternDropdownNames, patternIndex ) );
+		status.Add( "slices", totalSlots );
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
+		status.Add( "geometryFile", lastGeometryPath );
+		status.Add( "delay", maxDelaySeconds );
+		status.Add( "effectiveDelay", delay::EffectiveDelaySeconds( history, now, delayValue, unit, maxDelaySeconds, maxFractionInUse ) );
+		status.Add( "unit", kUnitNames[ std::min( std::max( unitIndex, 0 ), 2 ) ] );
+		status.Commit();
 	}
 
 	if( ( locateFailures > 0 ) != locateSlotFailureLogged )

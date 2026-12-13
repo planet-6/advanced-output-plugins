@@ -171,11 +171,12 @@ function monitorLine( inst )
 		parts.push( `step ${ inst.stepIndex + 1 }/${ inst.stepCount }` );
 	if( typeof inst.selected === 'number' )
 		parts.push( `${ inst.selected } lit` );
-	// Chaser javi allHidden, ko so skrite vse nalozene rezine: takrat je
-	// stena crna. Samo "0 slices" tega ne loci od "nic nalozeno", kjer
-	// plugin klip spusti skozi.
+	// Plugin javi allHidden, ko so skrite vse nalozene rezine. Kaj se takrat
+	// vidi, je odvisno od plugina (Chaser crno, Delayer s Show Original klip,
+	// Outliner nic), zato nevtralno besedilo. Samo "0 slices" tega ne loci
+	// od "nic nalozeno".
 	if( inst.allHidden )
-		parts.push( 'all slices hidden (wall black)' );
+		parts.push( 'all slices hidden' );
 	else if( typeof inst.slices === 'number' )
 		parts.push( `${ inst.slices } slices` );
 	return parts.join( ' · ' );

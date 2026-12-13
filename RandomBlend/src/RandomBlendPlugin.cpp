@@ -558,6 +558,16 @@ void RandomBlendPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -583,17 +593,17 @@ void RandomBlendPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "RandomBlend: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 		FFGLLog::LogToHost( ( "RandomBlend: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath ).c_str() );
 	}
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
@@ -747,6 +757,27 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
 
+	// Rezine so naložene, a so vse skrite ("Hide all"): to mora izgledati,
+	// kot da je skrita vsaka rezina posebej (vsak piksel "izven vseh rezin" =
+	// dry), nikoli kot "nič naloženo", kjer shader da wet povsod (navaden
+	// crossfade). Spodaj se zato naloži en stolpec, ki ga noben piksel ne
+	// zadene (trik iz Random/Chaser). Prehod v log enkrat.
+	const bool allSlicesHidden = !view && totalSlots == 0 && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "RandomBlend: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; the dry input shows everywhere" )
+		                              .c_str()
+		                        : ( view ? "RandomBlend: view '" + view->name + "' selected (left All with every slice hidden); " +
+		                                             std::to_string( totalSlots ) + " slice(s) in it"
+		                                       : allSlicesFromFile.empty() ? std::string( "RandomBlend: no slices loaded any more (were all hidden)" )
+		                                                                   : std::string( "RandomBlend: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
+	}
+	const bool drawNothing = totalSlots == 0 && ( view || allSlicesHidden );
+
 	// ---- New selections: a random count in [1, maxAllowed], then that many
 	// distinct random slices. maxAllowed keeps the documented "half of the
 	// available slices" rule; the old flat 7 is now the Max Slices range (up
@@ -823,6 +854,10 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", selectionsMade );
 		status.Add( "selected", selectionHistory.empty() ? 0 : static_cast< int >( selectionHistory.front().first.size() ) );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -865,8 +900,9 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowOpacity.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
-	else if( view )
+	else if( drawNothing )
 	{
+		// (Isto velja za "All" z vsemi rezinami skritimi, glej drawNothing.)
 		// A custom view that matches no slice must draw NOTHING. With
 		// SliceCount 0 the shader passes the whole clip through -- the right
 		// failure mode when no slices loaded at all, and exactly the wrong one
@@ -915,9 +951,10 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		shader.Set( "MaxUVSrc", maxUV.s, maxUV.t );
 		shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
 		// "All" with nothing loaded keeps SliceCount 0, the shader's
-		// all-wet fallback; an empty custom view tests one never-hit column,
-		// so every pixel is "outside every slice" = dry.
-		shader.Set( "SliceCount", ( view && totalSlots == 0 ) ? 1 : totalSlots );
+		// all-wet fallback; an empty custom view (or "All" with every slice
+		// hidden) tests one never-hit column, so every pixel is "outside every
+		// slice" = dry.
+		shader.Set( "SliceCount", drawNothing ? 1 : totalSlots );
 		shader.Set( "Strength", strength );
 
 		if( !loggedFirstRender )

@@ -75,6 +75,9 @@ private:
 	// a custom view's own count.
 	size_t lastTruncatedFrom     = 0;
 	size_t lastViewTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite", da gre prehod
+	// v log enkrat, ne vsak frame.
+	bool allHiddenLogged = false;
 	// Mirror Comp's O(N^2) partner search, keyed on its exact inputs: reused
 	// verbatim while they are unchanged, recomputed the moment any differs.
 	struct MirrorCompCache

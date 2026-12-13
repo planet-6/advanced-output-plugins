@@ -160,6 +160,9 @@ private:
 	// The visible-slice count last reported as over kMaxSlices (0 = not
 	// truncated), so the truncation is logged once, not every frame.
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite", da gre prehod
+	// v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
 	// Two dropdowns over one flat sequence list: the generated patterns and
 	// the user's own. The index vectors map a dropdown position back to a
 	// slot in cachedSequences, so neither dropdown has to care where its

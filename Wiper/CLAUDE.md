@@ -286,10 +286,18 @@ within a frame.
 
 The log tells every fallback apart from a valid empty result (root
 `CLAUDE.md` → "Fallbacks are loud"): `Wiper: sequence file PARSE FAILED`,
-`Wiper: directions PARSE FAILED` (every slice on Auto; the `loaded …` line
-then says `directions PARSE FAILED` instead of a count), `Wiper: screensetup
-PARSE FAILED` and `Wiper: preset '<name>' … not found in …` (re-checked once a
-second until it appears). `InitGL` logs the shader byte counts first.
+`Wiper: directions PARSE FAILED` (every slice on Auto, reported once; the
+`loaded …` line then leaves the direction count out), `Wiper: screensetup
+PARSE FAILED` and `Wiper: preset '<name>' … not found (or not valid XML) in …`
+(re-checked once a second until it appears). `InitGL` logs the shader byte
+counts first.
+
+**Every slice hidden** (slices loaded, all in `hiddenSlices`) uploads one
+never-hit column (a 1 px quad off the canvas, no wipes) with `SliceCount 1`,
+so it looks exactly like hiding the slices one by one: nothing wipes, Show
+Original decides what is outside. Before 2026-12-13 it passed `SliceCount 0`
+and fell into the "nothing loaded" passthrough. Logged once per transition and
+reported as `allHidden: 1` in the status file.
 
 `tools/run_tests.sh` builds with UBSan and libc++'s debug hardening (bounds
 checks on every container access, which the parser fuzzing relies on).

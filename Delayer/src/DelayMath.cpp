@@ -266,11 +266,14 @@ std::vector< std::pair< int, int > > History::Migrate( int newCapacity )
 	return copies;
 }
 
-double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds )
+double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds,
+                              float maxFraction )
 {
-	if( history.Size() <= 1 )
+	if( history.Size() <= 1 || !( maxFraction > 0.0f ) )
 		return 0.0;
-	int age = unit == Unit::Frames ? FrameAge( delay, 1.0f ) : history.AgeForTime( nowSeconds - maxDelaySeconds );
+	const float fraction = std::min( maxFraction, 1.0f );
+	int         age      = unit == Unit::Frames ? FrameAge( delay, fraction )
+	                                            : history.AgeForTime( nowSeconds - maxDelaySeconds * static_cast< double >( fraction ) );
 	age     = std::min( age, history.Size() - 1 );
 	if( age <= 0 )
 		return 0.0;

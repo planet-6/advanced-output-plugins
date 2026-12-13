@@ -552,6 +552,16 @@ void RandomPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -577,17 +587,17 @@ void RandomPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "Random: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through unmasked" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 		FFGLLog::LogToHost( ( "Random: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath ).c_str() );
 	}
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
@@ -607,6 +617,16 @@ FFResult RandomPlugin::InitGL( const FFGLViewportStruct* vp )
 {
 	std::string vertexSource   = kGLSLVersion + LoadShaderFile( "random.vert" );
 	std::string fragmentSource = kGLSLVersion + LoadShaderFile( "random.frag" );
+
+	// Velikosti pred prevajanjem, kot v Wiper/Tiler: prazna ali okrnjena
+	// shader datoteka se tako vidi v logu, preden pade compile.
+	{
+		char buf[ 256 ];
+		std::snprintf( buf, sizeof( buf ), "Random: InitGL -- vert %zu bytes, frag %zu bytes, viewport %ux%u",
+		               vertexSource.size(), fragmentSource.size(),
+		               vp ? vp->width : 0u, vp ? vp->height : 0u );
+		FFGLLog::LogToHost( buf );
+	}
 
 	if( !shader.Compile( vertexSource.c_str(), fragmentSource.c_str() ) )
 	{
@@ -711,7 +731,11 @@ FFResult RandomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		                        ? ( "Random: all " + std::to_string( allSlicesFromFile.size() ) +
 		                            " loaded slices are hidden in the editor; nothing is drawn" )
 		                              .c_str()
-		                        : "Random: slices visible again (no longer all hidden)" );
+		                        : ( view ? "Random: view '" + view->name + "' selected (left All with every slice hidden); " +
+		                                       std::to_string( byArea.size() ) + " slice(s) in it"
+		                                 : allSlicesFromFile.empty() ? std::string( "Random: no slices loaded any more (were all hidden); the clip passes through" )
+		                                                             : std::string( "Random: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
 	}
 	const bool drawNothing = byArea.empty() && ( view || allSlicesHidden );
 	// Past the texture's width the rest are dropped in file order, and said

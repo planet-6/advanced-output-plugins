@@ -457,9 +457,16 @@ a frame — always tell the user which of the two applies.
 
 The log tells every fallback apart from a valid empty result (root
 `CLAUDE.md` → "Fallbacks are loud"): `Tiler: sequence file PARSE FAILED`,
-`Tiler: screensetup PARSE FAILED` and `Tiler: preset '<name>' … not found in
-…` (re-checked once a second until it appears). `InitGL` logs the shader byte
-counts first.
+`Tiler: screensetup PARSE FAILED` and `Tiler: preset '<name>' … not found (or
+not valid XML) in …` (re-checked once a second until it appears). `InitGL`
+logs the shader byte counts first.
+
+**`All` with every slice hidden** uploads the same never-hit column as an
+empty custom view (inside-out bounding box, `SliceCount 1`; `drawNothing`
+covers both), so it looks exactly like hiding the slices one by one: nothing
+tiled, Show Original decides. Before 2026-12-13 only the empty view had this,
+and hide-all fell into the "nothing loaded" passthrough. Logged once per
+transition and reported as `allHidden: 1` in the status file.
 
 ## Verifying without Resolume
 

@@ -251,6 +251,16 @@ void WiperPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -276,17 +286,17 @@ void WiperPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "Wiper: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through unmasked" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "Wiper: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -379,12 +389,13 @@ void WiperPlugin::ReloadSequenceFileIfChanged()
 		RebuildStepSets();
 		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
 		// oboje "loaded 0 sequence(s)" / "0 direction(s)"). Vedenje ostane
-		// isto kot pri prazni datoteki: All Slices, vse smeri na Auto.
+		// isto kot pri prazni datoteki: All Slices, vse smeri na Auto. Napako
+		// smeri javi le ločena vrstica spodaj, zato tu števila smeri tedaj ni.
 		if( parsed )
 			FFGLLog::LogToHost( ( "Wiper: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
-			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s), " +
-			                      ( directionsParsed ? std::to_string( cachedDirections.size() ) + " direction(s)"
-			                                         : std::string( "directions PARSE FAILED" ) ) +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s)" +
+			                      ( directionsParsed ? ", " + std::to_string( cachedDirections.size() ) + " direction(s)"
+			                                         : std::string() ) +
 			                      " from " + resolvedPath )
 			                        .c_str() );
 		else
@@ -641,6 +652,24 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	                  []( const auto& a, const auto& b ) { return a.first < b.first; } );
 	const int totalSlots = static_cast< int >( byArea.size() );
 
+	// Rezine so naložene, a so vse skrite ("Hide all"): to mora izgledati,
+	// kot da je skrita vsaka rezina posebej (vsak piksel gre po poti "izven
+	// vseh rezin", Show Original odloči), nikoli kot passthrough "nič
+	// naloženo", ki bi ga dal SliceCount 0. Spodaj se zato naloži en stolpec,
+	// ki ga noben piksel ne zadene (trik iz Random/Chaser). Prehod v log enkrat.
+	const bool allSlicesHidden = totalSlots == 0 && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Wiper: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; nothing is wiped" )
+		                              .c_str()
+		                        : ( allSlicesFromFile.empty() ? std::string( "Wiper: no slices loaded any more (were all hidden)" )
+		                                                      : std::string( "Wiper: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
+	}
+
 	// ---- The selected sequence (Pattern wins over Sequence unless Off) ----
 	const ChaserSequence* chosen     = nullptr;
 	size_t                chosenSlot = 0;
@@ -683,6 +712,10 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", !chosenSets ? 0 : manual ? std::max( 0, manualWipes.LastStep() ) : autoPos.stepFloor );
 		status.Add( "stepCount", chosenSets ? stepCount : 0 );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -755,6 +788,25 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, totalSlots, 1, GL_RGBA, GL_FLOAT, rowDir.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
+	else if( allSlicesHidden )
+	{
+		// Vse rezine skrite: en 1 px stolpec daleč izven platna, brez valov.
+		// Noben piksel ga ne zadene, zato vsi gredo po običajni poti "izven
+		// vseh rezin" (Show Original odloči), ne passthrough. Shader ostane
+		// nespremenjen.
+		const float offCanvas01[ 4 ] = { -10.0f, -10.0f, -9.0f, -10.0f };
+		const float offCanvas23[ 4 ] = { -9.0f, -9.0f, -10.0f, -9.0f };
+		const float noWipes[ 4 ]     = { -1.0f, -1.0f, -1.0f, -1.0f };
+		const float zeros[ 4 ]       = { 0.0f, 0.0f, 0.0f, 0.0f };
+		glActiveTexture( GL_TEXTURE1 );
+		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, noWipes );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, 1, 1, GL_RGBA, GL_FLOAT, zeros );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, 1, 1, GL_RGBA, GL_FLOAT, zeros );
+		glActiveTexture( GL_TEXTURE0 );
+	}
 
 	ScopedSamplerActivation activateSampler( 0 );
 	Scoped2DTextureBinding  textureBinding( inputTexture.Handle );
@@ -764,7 +816,9 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", totalSlots );
+	// 0 naloženih rezin ostane SliceCount 0 = shaderjev passthrough; vse
+	// skrite pa 1 (stolpec zgoraj), torej kot vsaka skrita rezina.
+	shader.Set( "SliceCount", allSlicesHidden ? 1 : totalSlots );
 	shader.Set( "Tail", tail );
 	shader.Set( "ShowOriginal", showOriginal ? 1.0f : 0.0f );
 

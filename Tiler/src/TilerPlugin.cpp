@@ -447,6 +447,16 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -473,17 +483,17 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "Tiler: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through unmasked" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "Tiler: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -921,6 +931,28 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
 
+	// "All", ko so vse naložene rezine skrite ("Hide all"): to mora izgledati,
+	// kot da je skrita vsaka rezina posebej (vsak piksel gre po poti "izven
+	// vseh rezin", Show Original odloči), nikoli kot passthrough "nič
+	// naloženo". Prej je to varovalo le prazen View. Prehod v log enkrat.
+	// drawNothing pokrije oba primera; "All" brez naloženih rezin ostane
+	// passthrough.
+	const bool allSlicesHidden = !chosenView && totalSlots == 0 && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Tiler: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; nothing is drawn" )
+		                              .c_str()
+		                        : ( chosenView ? "Tiler: view '" + chosenView->name + "' selected (left All with every slice hidden); " +
+		                                             std::to_string( totalSlots ) + " slice(s) in it"
+		                                       : allSlicesFromFile.empty() ? std::string( "Tiler: no slices loaded any more (were all hidden)" )
+		                                                                   : std::string( "Tiler: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
+	}
+	const bool drawNothing = totalSlots == 0 && ( chosenView || allSlicesHidden );
+
 	{
 		const std::string viewSummary = ( chosenView ? "'" + chosenView->name + "'" : std::string( "All" ) ) + " -> " +
 		                                std::to_string( totalSlots ) + " of " + std::to_string( allSlicesFromFile.size() ) + " slice(s)";
@@ -978,6 +1010,10 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", chosen ? stepFloor : 0 );
 		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -1233,8 +1269,9 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, totalSlots, 1, GL_RGBA, GL_FLOAT, rowBounds.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
-	else if( chosenView )
+	else if( drawNothing )
 	{
+		// (Isto velja za "All" z vsemi rezinami skritimi, glej drawNothing.)
 		// A custom view that matches no slice (empty, or names that aren't in
 		// this screen setup) must draw NOTHING. With SliceCount 0 the shader
 		// deliberately passes the whole clip through -- the right failure mode
@@ -1262,7 +1299,8 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", ( chosenView && totalSlots == 0 ) ? 1 : totalSlots );
+	// "All" brez naloženih rezin ostane SliceCount 0, shaderjev passthrough.
+	shader.Set( "SliceCount", drawNothing ? 1 : totalSlots );
 
 	// Whole pixels, exactly as when Tile Size was an integer param: the slider
 	// is continuous now, but a fractional pitch would put tile edges between

@@ -152,7 +152,12 @@ first.
 - Fallbacks are logged apart from a valid empty result (root `CLAUDE.md` →
   "Fallbacks are loud"): `ChaserBlend: sequence file PARSE FAILED`,
   `ChaserBlend: screensetup PARSE FAILED`, `ChaserBlend: preset '<name>' … not
-  found in …` (re-checked once a second until it appears).
+  found (or not valid XML) in …` (re-checked once a second until it appears).
+- **Every slice hidden** uploads one never-hit column with `SliceCount 1`, so
+  every pixel is "outside every slice" = dry, exactly like hiding the slices
+  one by one. Before 2026-12-13 it fell into the shader's "nothing loaded"
+  case (wet everywhere, a plain crossfade). Logged once per transition and
+  reported as `allHidden: 1` in the status file.
 
 ## Copies (kept in step by hand)
 

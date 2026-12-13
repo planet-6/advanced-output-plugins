@@ -128,12 +128,16 @@ sequence file (`{name, slices}`; `slices` = the slices *visible* in that view).
   every pixel takes the "outside every slice" path and Show Original still
   applies. Logged once per transition (`Outliner: all N loaded slices are hidden
   in the editor; no outline is drawn` / `slices visible again`); the status file
-  carries `allHidden: 1` while it holds. Zero slices loaded keeps the passthrough.
+  carries `allHidden: 1` while it holds. Zero slices loaded keeps the passthrough. Leaving the state logs `slices visible again` only when slices really became
+  visible; switching to a custom view logs `view '<name>' selected (left All
+  with every slice hidden); N slice(s) in it`, and a screen setup that dropped
+  to 0 slices logs `no slices loaded any more (were all hidden); the clip
+  passes through`.
 - **Load problems are named in the log, not hidden in a count.** A readable
   screensetup file that is not valid XML logs `Outliner: screensetup PARSE FAILED:
   <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
   preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
-  logs `Outliner: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  logs `Outliner: preset '<name>' (presetFile in <file>) not found (or not valid XML) in <both paths>`
   (from `MissingPresetInfo`, the optional last argument of the parser copy). A
   sequence file that fails to parse logs `Outliner: sequence file PARSE FAILED: <file>`
   instead of the old `loaded 0 sequence(s)`, which a valid empty file also
@@ -144,7 +148,12 @@ sequence file (`{name, slices}`; `slices` = the slices *visible* in that view).
   `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
   appears or changes, so saving the preset in Arena brings the slices back
   without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
-  keeps a present-but-broken file from reparsing every second.
+  keeps a present-but-broken file from reparsing every second. The mtimes
+  stored are the ones taken **before** the parse (the parser probes the same
+  paths, so a snapshot taken after it would miss a preset created in between);
+  when the paths were not known before (first parse, or a different preset
+  name), `min()` is stored, so a file that exists by the next poll is reparsed
+  once.
 - **Pinned by NAME, same rules as Sequence.** `selectedViewName` is
   authoritative, `""` means `All` (so a custom view literally named "All" stays
   distinct). A placeholder-only list (missing or half-written file, or a

@@ -398,6 +398,16 @@ void ChaserBlendPlugin::ReloadScreensetupIfChanged()
 	{
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
+		// Mtime znanih poti preseta PRED branjem: parser jih med branjem sam
+		// preizkusi, zato bi posnetek po branju zgrešil preset, ki je nastal
+		// ali bil dopisan vmes (in ostalo bi 0 rezin).
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		MissingPresetInfo missingPreset;
 		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
 		if( !parsed )
@@ -423,17 +433,17 @@ void ChaserBlendPlugin::ReloadScreensetupIfChanged()
 			for( const std::string& tried : missingPreset.triedPaths )
 				dirs += ( dirs.empty() ? "" : ", " ) + tried;
 			FFGLLog::LogToHost( ( "ChaserBlend: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
-			                      ") not found in " + dirs + " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
+			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
 			                        .c_str() );
 		}
+		// Shrani mtime izpred branja. Če poti prej niso bile znane (prvo branje
+		// ali drug preset), min() kot "ni ga bilo": ko se datoteka pojavi, se
+		// naslednje preverjanje zagotovo enkrat ponovno prebere.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "ChaserBlend: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -840,6 +850,24 @@ FFResult ChaserBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
 
+	// Rezine so naložene, a so vse skrite ("Hide all"): to mora izgledati,
+	// kot da je skrita vsaka rezina posebej (vsak piksel "izven vseh rezin" =
+	// dry), nikoli kot "nič naloženo", kjer shader da wet povsod (navaden
+	// crossfade). Spodaj se zato naloži en stolpec, ki ga noben piksel ne
+	// zadene (trik iz Random/Chaser). Prehod v log enkrat.
+	const bool allSlicesHidden = totalSlots == 0 && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "ChaserBlend: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; the dry input shows everywhere" )
+		                              .c_str()
+		                        : ( allSlicesFromFile.empty() ? std::string( "ChaserBlend: no slices loaded any more (were all hidden)" )
+		                                                      : std::string( "ChaserBlend: slices visible again (no longer all hidden)" ) )
+		                              .c_str() );
+	}
+
 	// ---- Resolve the selected sequence ----
 	// Pattern wins whenever it isn't Off; that is the only interaction
 	// between the two dropdowns, and it keeps "why is nothing I picked in
@@ -894,6 +922,10 @@ FFResult ChaserBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", chosen ? stepFloor : 0 );
 		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -961,6 +993,22 @@ FFResult ChaserBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowOpacity.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
+	else if( allSlicesHidden )
+	{
+		// (Vse rezine skrite, glej drawNothing/allSlicesHidden zgoraj.) En 1 px
+		// stolpec daleč izven platna z opacity 0: noben piksel ga ne zadene,
+		// zato vsi dobijo dry, kot pri vsaki skriti rezini. Shader ostane
+		// nespremenjen.
+		const float offCanvas01[ 4 ] = { -10.0f, -10.0f, -9.0f, -10.0f };
+		const float offCanvas23[ 4 ] = { -9.0f, -9.0f, -10.0f, -9.0f };
+		const float nothing[ 4 ]     = { 0.0f, 0.0f, 0.0f, 0.0f };
+		glActiveTexture( GL_TEXTURE2 );
+		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+		glActiveTexture( GL_TEXTURE0 );
+	}
 
 	const float strength = BlendStrength( opacity );
 
@@ -992,7 +1040,9 @@ FFResult ChaserBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		maxUV = GetMaxGLTexCoords( wetTexture );
 		shader.Set( "MaxUVSrc", maxUV.s, maxUV.t );
 		shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-		shader.Set( "SliceCount", totalSlots );
+		// 0 naloženih rezin ostane SliceCount 0 = wet povsod; vse skrite pa 1
+		// (stolpec zgoraj), torej dry povsod, kot pri vsaki skriti rezini.
+		shader.Set( "SliceCount", allSlicesHidden ? 1 : totalSlots );
 		shader.Set( "Strength", strength );
 
 		if( !loggedRenderDiagnostics )

@@ -379,6 +379,18 @@ void ChaserPlugin::ReloadScreensetupIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
+		// mtime ze znanih poti manjkajocega preseta PRED branjem. Ce bi jih
+		// prebrali sele po njem, bi preset, ki nastane (ali se dokonca)
+		// medtem ko parser ze isce, dobil "novi" mtime in poll ne bi nikoli
+		// opazil spremembe -- Chaser bi ostal pri 0 rezinah.
+		std::vector< std::filesystem::file_time_type > preParseMTimes;
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			preParseMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
+
 		float             compWidth = 0.0f, compHeight = 0.0f;
 		std::string       geometryPath;
 		MissingPresetInfo missingPreset;
@@ -409,14 +421,15 @@ void ChaserPlugin::ReloadScreensetupIfChanged()
 			                      ") not found (or not valid XML) in " + dirs + " -- 0 slices, the clip passes through unmasked" )
 			                        .c_str() );
 		}
+		// Iste poti kot prej: shrani mtime izpred branja. Nove poti (prvo
+		// branje ali drug preset): min(), torej se ob naslednjem pollu
+		// prebere se enkrat, ce katera od njih ze obstaja; manjkajoca ima
+		// tudi sama min() in ne sprozi nicesar.
+		if( missingPreset.triedPaths == missingPresetPaths )
+			missingPresetMTimes = preParseMTimes;
+		else
+			missingPresetMTimes.assign( missingPreset.triedPaths.size(), std::filesystem::file_time_type::min() );
 		missingPresetPaths = missingPreset.triedPaths;
-		missingPresetMTimes.clear();
-		for( const std::string& candidate : missingPresetPaths )
-		{
-			std::error_code mtimeEc;
-			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
-			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
-		}
 
 		std::string msg = "Chaser: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -799,11 +812,18 @@ FFResult ChaserPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	if( allSlicesHidden != allHiddenLogged )
 	{
 		allHiddenLogged = allSlicesHidden;
-		FFGLLog::LogToHost( allSlicesHidden
-		                        ? ( "Chaser: all " + std::to_string( allSlicesFromFile.size() ) +
-		                            " loaded slices are hidden in the editor; the wall is drawn black" )
-		                              .c_str()
-		                        : "Chaser: slices visible again (no longer all hidden)" );
+		// Iz "vse skrite" se lahko izstopi na dva nacina: rezine so spet
+		// vidne, ali pa ni vec nobene nalozene (takrat klip gre skozi). Vsak
+		// dobi svoje sporocilo.
+		std::string msg;
+		if( allSlicesHidden )
+			msg = "Chaser: all " + std::to_string( allSlicesFromFile.size() ) +
+			      " loaded slices are hidden in the editor; the wall is drawn black";
+		else if( !byArea.empty() )
+			msg = "Chaser: " + std::to_string( byArea.size() ) + " slice(s) visible again (no longer all hidden)";
+		else
+			msg = "Chaser: no longer all hidden -- no slices are loaded now, the clip passes through unmasked";
+		FFGLLog::LogToHost( msg.c_str() );
 	}
 	// Past the texture's width the rest are dropped, in file order as before
 	// -- but no longer silently: a slice missing from the wall with nothing in

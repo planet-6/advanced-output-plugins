@@ -104,6 +104,9 @@ private:
 	// Which view was last reported as matching no slice, so that is logged
 	// once per view rather than once per frame.
 	std::string lastEmptyViewWarned;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite", da gre prehod
+	// v log enkrat, ne vsak frame.
+	bool allHiddenLogged = false;
 	// Visible-slice count last reported as over the texture's width (0 = not
 	// truncated), so the truncation is logged once, not every frame.
 	size_t lastTruncatedFrom = 0;

@@ -189,11 +189,15 @@ private:
 	int                 capacity = 0;
 };
 
-// Zakasnitev v sekundah, ki jo NAJGLOBLJI korak (fraction 1) ta hip res
-// kaže: now minus čas zajema okvirja, ki ga izbere ista pot kot v
-// ProcessOpenGL (Frames: FrameAge, Seconds/Beats: AgeForTime), omejena na
-// najstarejši okvir v zgodovini. Manj od maxDelaySeconds, dokler zgodovina
-// še ni dovolj globoka (pravkar dodana, Auto Reset, VRAM budget). 0, ko je
-// v zgodovini en sam okvir ali nič. Za status monitorja ("effectiveDelay").
-double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds );
+// Zakasnitev v sekundah, ki jo najgloblje zakasnjena rezina ta hip res
+// kaže. maxFraction = največji StepFraction med rezinami, ki so v kakšnem
+// koraku (1 pri večkoračni sekvenci, 0 brez sekvence ali pri enem koraku).
+// Rezultat je now minus čas zajema okvirja, ki ga za ta delež izbere ista
+// pot kot v ProcessOpenGL (Frames: FrameAge, Seconds/Beats: AgeForTime),
+// omejena na najstarejši okvir v zgodovini. Manj od maxDelaySeconds, dokler
+// zgodovina še ni dovolj globoka (pravkar dodana, Auto Reset, VRAM budget).
+// 0, ko ni zakasnjena nobena rezina (maxFraction 0, Delay 0) ali je v
+// zgodovini en sam okvir ali nič. Za status monitorja ("effectiveDelay").
+double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds,
+                              float maxFraction );
 }// namespace delay

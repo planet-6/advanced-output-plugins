@@ -154,6 +154,9 @@ private:
 	std::vector< std::vector< std::unordered_set< std::string > > > cachedStepSets;
 	// Visible-slice count last reported as over kMaxSlices (0 = not truncated).
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite", da gre prehod
+	// v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
 	// Two dropdowns over one flat sequence list -- same split as Chaser, see
 	// Chaser/CLAUDE.md. The index vectors map a dropdown position back to a
 	// slot in cachedSequences.
