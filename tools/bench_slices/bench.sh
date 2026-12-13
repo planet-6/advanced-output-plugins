@@ -3,7 +3,7 @@
 # vticnika (-O3, kot Release) in ga zazene. Za primerjavo pred/po podaj
 # --root z mapo, ki ima enako strukturo kot ta repo (npr. izvoz HEAD):
 #   tools/bench_slices/bench.sh Chaser [--root DIR] [bench argumenti ...]
-# Bench argumenti: [--slices N] [--frames N] [--dump DIR] [--float] [--edge] [--edgepoint] [--hideall]
+# Bench argumenti: [--slices N] [--blocks N] [--gpuquery] [--dump DIR] [--float] [--edge] [--edgepoint] [--hideall]
 #                  [--scenarios N] [-v] [WxH ...]   ali   --compare A B [tol]
 # Lazni HOME in izdelki gredo v $BENCH_SCRATCH (privzeto build/ ob skripti).
 set -e

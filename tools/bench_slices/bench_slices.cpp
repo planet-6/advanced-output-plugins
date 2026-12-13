@@ -11,9 +11,15 @@
 //    novo in tece tocno 1/60 s na slicico, zato sta dva zagona (stara in nova
 //    gradnja) bit za bitom ponovljiva, tudi za Bumper/Random/Delayer/Wiper/
 //    Outliner/Tiler, ki uporabljajo uro;
-//  * meri GPU ms (GL_TIME_ELAPSED), CPU ms klica ProcessOpenGL (GPU pred
-//    vsakim klicem prazen, glFinish po vsakem, izmenicna izhodna FBO) in
-//    pomnilnik (phys_footprint procesa);
+//  * glavna meritev je stenski cas (wall): slicice gredo ena za drugo v
+//    izmenicni izhodni FBO, glFinish sele po bloku 12 slicic, wall ms na
+//    slicico = mediana cez bloke (privzeto 40, --blocks N). Med merjenjem ni
+//    poizvedb GL_TIME_ELAPSED: na M3 Pro (Apple GL nad Metalom) poizvedba
+//    razbije delo in meri narobe (glej CLAUDE.md v korenu). Poleg tega CPU
+//    ms samega klica ProcessOpenGL (mediana cez vse slicice blokov) in
+//    pomnilnik (phys_footprint procesa). --gpuquery doda se staro stevilko
+//    (GPU pred vsako slicico prazen, poizvedba okoli ene slicice), oznaceno
+//    kot nezanesljivo; samo za primerjavo s starimi zapisi;
 //  * --hash izpise FNV-1a 64 izhoda vsakega scenarija (privzeti +
 //    psevdonakljucni parametri), RGBA8 ali RGBA32F (--float), brez pisanja na
 //    disk; enak hash = bit za bitom enak izhod. --dump DIR namesto tega zapise
@@ -27,8 +33,11 @@
 //    (barva za clear, viewport, blend, scissor, mask, vezave) ostalo enako.
 //
 // Uporaba (prek bench.sh):
-//   bench_slices [--slices N] [--frames N] [--dump DIR | --hash] [--float] [--edge]
-//                [--edgepoint] [--hideall] [--scenarios N] [--host M,...] [WxH ...]
+//   bench_slices [--slices N] [--blocks N | --frames N] [--gpuquery] [--dump DIR | --hash]
+//                [--float] [--edge] [--edgepoint] [--hideall] [--scenarios N] [--host M,...]
+//                [WxH ...]
+// --frames N je stari nacin podajanja dolzine meritve: N slicic = ceil(N/12)
+// blokov (diff_vs.sh poda --frames 10, kar je en blok; tam se cas ne bere).
 //   bench_slices --compare DIR_A DIR_B
 #include PLUGIN_HEADER
 
@@ -54,7 +63,7 @@
 // ---- Lazna ura ------------------------------------------------------------
 // Definicija v izvrsljivi datoteki ima pri povezovanju prednost pred tisto v
 // libc++.dylib, zato vsa koda vticnika (in SDK) vidi to uro. Bench sam meri
-// cas z clock_gettime_nsec_np, nikoli s steady_clock.
+// cas s clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), nikoli s steady_clock.
 namespace
 {
 long long g_fakeNs = 1000000000LL;// zacne pri 1 s, da min() nikoli ne velja za "zdaj"
@@ -83,16 +92,27 @@ unsigned int random_device::operator()()
 namespace
 {
 const long long kFrameNs = 1000000000LL / 60;
+const int       kBlockFrames = 12;// slicic v enem merjenem bloku (glFinish le na koncu)
 
 double NowMs()
 {
-	return static_cast< double >( clock_gettime_nsec_np( CLOCK_UPTIME_RAW ) ) / 1e6;
+	return static_cast< double >( clock_gettime_nsec_np( CLOCK_MONOTONIC_RAW ) ) / 1e6;
 }
 
 double Median( std::vector< double > v )
 {
 	std::sort( v.begin(), v.end() );
 	return v.empty() ? 0.0 : v[ v.size() / 2 ];
+}
+
+// Percentil p (0..1) po najblizjem rangu; za razpon med bloki.
+double Percentile( std::vector< double > v, double p )
+{
+	if( v.empty() )
+		return 0.0;
+	std::sort( v.begin(), v.end() );
+	const size_t i = static_cast< size_t >( std::lround( p * static_cast< double >( v.size() - 1 ) ) );
+	return v[ std::min( i, v.size() - 1 ) ];
 }
 
 double FootprintMB()
@@ -550,6 +570,7 @@ struct Frame
 		}
 	}
 	bool hostStateFailed = false;
+	double lastCpuMs     = 0.0;// CPU cas zadnjega klica ProcessOpenGL (brez priprave stanja)
 
 	FFResult Run( GLuint fbo )
 	{
@@ -571,7 +592,9 @@ struct Frame
 		DefaultState();
 		ApplyHost( fbo );
 		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
+		const double   a = NowMs();
 		const FFResult r = plugin.ProcessOpenGL( &gl );
+		lastCpuMs        = NowMs() - a;
 		CheckHost();
 		DefaultState();
 		return r;
@@ -619,7 +642,8 @@ bool Dump( const std::string& path, int w, int h, bool asFloat, GLuint fbo, doub
 struct Options
 {
 	int         slices    = 200;
-	int         frames    = 120;
+	int         blocks    = 40;// merjeni bloki po kBlockFrames slicic
+	bool        gpuQuery  = false;
 	int         scenarios = 8;
 	bool        asFloat   = false;
 	int         edge      = 0;// 1 = robni primeri, 2 = se rezina, skrcena v tocko, 3 = vse skrite
@@ -697,33 +721,54 @@ void Bench( int W, int H, const Options& o )
 
 		if( s == 0 )
 		{
-			std::vector< GLuint > q( static_cast< size_t >( o.frames ) );
-			glGenQueries( o.frames, q.data() );
-			std::vector< double > cpu, wall2;
-			for( int i = 0; i < o.frames; ++i )
+			// Stenski cas: bloki po kBlockFrames slicic brez vmesnega cakanja,
+			// tako kot gostitelj poganja slicice; glFinish pred blokom (prazen
+			// GPU) in po njem. Ena slicica = cas bloka / kBlockFrames.
+			std::vector< double > blockMs, cpu;
+			int                   frameNo = 0;
+			for( int b = 0; b < o.blocks; ++b )
 			{
 				glFinish();
-				glBeginQuery( GL_TIME_ELAPSED, q[ static_cast< size_t >( i ) ] );
-				const double a = NowMs();
-				ok             = fr.Run( ( i & 1 ) ? t1.fbo : t0.fbo ) == FF_SUCCESS && ok;
-				const double b = NowMs();
-				glEndQuery( GL_TIME_ELAPSED );
+				const double t0w = NowMs();
+				for( int i = 0; i < kBlockFrames; ++i, ++frameNo )
+				{
+					ok = fr.Run( ( frameNo & 1 ) ? t1.fbo : t0.fbo ) == FF_SUCCESS && ok;
+					cpu.push_back( fr.lastCpuMs );
+				}
 				glFinish();
-				const double c = NowMs();
-				cpu.push_back( b - a );
-				wall2.push_back( c - a );
+				blockMs.push_back( ( NowMs() - t0w ) / kBlockFrames );
 			}
-			std::vector< double > gpu;
-			for( int i = 0; i < o.frames; ++i )
-			{
-				GLuint64 ns = 0;
-				glGetQueryObjectui64v( q[ static_cast< size_t >( i ) ], GL_QUERY_RESULT, &ns );
-				gpu.push_back( static_cast< double >( ns ) / 1e6 );
-			}
-			glDeleteQueries( o.frames, q.data() );
 			const double memAfter = FootprintMB();
-			std::printf( "%dx%d%s\t%zu slices\tGPU %7.3f ms\tCPU %7.3f ms\twall %7.3f ms\tfootprint +%.1f MB (proc %.1f MB)\n", W, H,
-			             HostModeName( host ), wall.size(), Median( gpu ), Median( cpu ), Median( wall2 ), memAfter - memBefore, memAfter );
+			std::printf( "%dx%d%s\t%zu slices\twall %7.3f ms/frame (p10 %.3f, p90 %.3f, %d blocks x %d)\tCPU %7.3f ms\tfootprint +%.1f MB (proc %.1f MB)\n",
+			             W, H, HostModeName( host ), wall.size(), Median( blockMs ), Percentile( blockMs, 0.1 ), Percentile( blockMs, 0.9 ),
+			             o.blocks, kBlockFrames, Median( cpu ), memAfter - memBefore, memAfter );
+
+			if( o.gpuQuery )
+			{
+				// Neobvezno, NEZANESLJIVO na Apple GL nad Metalom: poizvedba
+				// GL_TIME_ELAPSED okoli ene slicice na praznem GPU. Le za
+				// primerjavo s starimi stevilkami; zgornja vrstica je meritev.
+				const int             n = o.blocks * kBlockFrames;
+				std::vector< GLuint > q( static_cast< size_t >( n ) );
+				glGenQueries( n, q.data() );
+				for( int i = 0; i < n; ++i, ++frameNo )
+				{
+					glFinish();
+					glBeginQuery( GL_TIME_ELAPSED, q[ static_cast< size_t >( i ) ] );
+					ok = fr.Run( ( frameNo & 1 ) ? t1.fbo : t0.fbo ) == FF_SUCCESS && ok;
+					glEndQuery( GL_TIME_ELAPSED );
+				}
+				glFinish();
+				std::vector< double > gpu;
+				for( int i = 0; i < n; ++i )
+				{
+					GLuint64 ns = 0;
+					glGetQueryObjectui64v( q[ static_cast< size_t >( i ) ], GL_QUERY_RESULT, &ns );
+					gpu.push_back( static_cast< double >( ns ) / 1e6 );
+				}
+				glDeleteQueries( n, q.data() );
+				std::printf( "%dx%d%s\tGPU query (isolated frame, unreliable on Apple GL) %7.3f ms\n", W, H, HostModeName( host ), Median( gpu ) );
+			}
 		}
 		if( !ok )
 			Fail( "ProcessOpenGL " + std::to_string( W ) + "x" + std::to_string( H ) + " scenario " + std::to_string( s ) );
@@ -816,8 +861,12 @@ int main( int argc, char** argv )
 		}
 		if( a == "--slices" && i + 1 < argc )
 			o.slices = std::atoi( argv[ ++i ] );
+		else if( a == "--blocks" && i + 1 < argc )
+			o.blocks = std::max( 1, std::atoi( argv[ ++i ] ) );
 		else if( a == "--frames" && i + 1 < argc )
-			o.frames = std::max( 10, std::atoi( argv[ ++i ] ) );
+			o.blocks = std::max( 1, ( std::atoi( argv[ ++i ] ) + kBlockFrames - 1 ) / kBlockFrames );
+		else if( a == "--gpuquery" )
+			o.gpuQuery = true;
 		else if( a == "--scenarios" && i + 1 < argc )
 			o.scenarios = std::max( 0, std::atoi( argv[ ++i ] ) );
 		else if( a == "--dump" && i + 1 < argc )

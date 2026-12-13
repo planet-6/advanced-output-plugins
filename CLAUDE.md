@@ -238,13 +238,15 @@ Tests: `Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`, and
 Every slice shader finds a pixel's slice with a first-match loop. Until
 2026-12-13 that loop ran over **every** slice for **every** pixel, so the cost
 was pixels x slices: on a 4K output with 200 slices the eleven plugins took
-9 to 17 ms of GPU per frame (Chaser on a 7680x2160 wall with 400 slices: 64 ms).
+8.3 to 17.4 ms per frame in wall time (Chaser on a 7680x2160 wall with 400
+slices: 65 ms).
 `src/SliceGrid.h` (one byte-identical copy per slice plugin) now splits the
 canvas into power-of-two cells, only when the geometry or the canvas size
 changes, and stores for each cell the ascending list of SliceData columns that
 can hit a pixel there. The shader walks only that list with the same test on
 the same data in the same order, so the first hit, and therefore every output
-pixel, is identical; at 4K it is 0.8 to 1.4 ms (wide wall: 1.5 ms). Why no slice can be left out
+pixel, is identical; at 4K it is 0.74 to 1.35 ms in wall time (1080p 0.23 to
+0.42 ms; wide wall 1.4 ms). Why no slice can be left out
 (bounding-box shaders vs. point-in-quad-only shaders, why degenerate quads go
 into every cell) is written at the top of `SliceGrid.h`. Rules that follow:
 
@@ -260,8 +262,20 @@ into every cell) is written at the top of `SliceGrid.h`. Rules that follow:
 `tools/bench_slices/` is the offscreen bench for all of them: `bench.sh
 <Plugin>` links the plugin's sources into a CGL context, writes a synthetic
 ~200-slice wall (not vertically symmetric) into a fake `HOME`, freezes
-`steady_clock` at 1/60 s per frame and prints GPU ms, CPU ms and memory at
-1080p and 4K. `diff_vs.sh <Plugin> <other repo copy>` compares the output
+`steady_clock` at 1/60 s per frame and prints wall ms per frame, CPU ms and
+memory at 1080p and 4K. **The time is wall time, not a GPU timer query
+(2026-12-13):** frames are rendered back to back into two alternating host
+FBOs, `glFinish` only after each block of 12 frames, and wall ms per frame is
+the median over 40 blocks (`--blocks N`; p10/p90 across blocks are printed as
+the spread). There is no `GL_TIME_ELAPSED` query in the measured loop: on this
+M3 Pro (Apple's GL runs on Metal) a query around a frame splits the GPU work
+and mis-measures it (see the rejected host clear below: the query showed a
+win while wall time got worse), and a `glFinish` after every frame times an
+idle-GPU start that no host has. `--gpuquery` still prints the old isolated
+query number as a clearly labelled, unreliable extra. CPU ms is only the
+`ProcessOpenGL` call itself, median over all measured frames. The bench's own
+clock is `clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)`, because `steady_clock`
+is the fake one. `diff_vs.sh <Plugin> <other repo copy>` compares the output
 pixel for pixel (RGBA8 and RGBA32F, nine parameter scenarios, edge-case and
 hide-all walls, and the normal wall again under seven host GL states via
 `--host`: blend on, offset or smaller viewport, partial or full scissor,
