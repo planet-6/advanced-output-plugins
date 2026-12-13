@@ -245,20 +245,70 @@ void DelayerPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Obnašanje ostane isto (0 rezin -> klip gre skozi), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "Delayer: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the clip passes through" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "Delayer: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the clip passes through" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 
 		std::string msg = "Delayer: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -284,6 +334,8 @@ void DelayerPlugin::ReloadScreensetupIfChanged()
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
 	{
 		allSlicesFromFile.clear();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "Delayer: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -319,14 +371,23 @@ void DelayerPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames ) )
+		const bool parsed = ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames );
+		if( !parsed )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
 		}
 		lastSequenceMTime = currentMTime;
 		RebuildStepSets();
-		FFGLLog::LogToHost( ( "Delayer: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s) from " + resolvedPath ).c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "loaded 0 sequence(s)"). Obnašanje ostane isto: brez
+		// sekvence ena sama stopnja, nič zakasnjeno.
+		if( parsed )
+			FFGLLog::LogToHost( ( "Delayer: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s) from " + resolvedPath ).c_str() );
+		else
+			FFGLLog::LogToHost( ( "Delayer: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no sequences or hidden list, playing All Slices" )
+			                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
 	}
 	else if( !fileReadable && ( lastSequenceReadable || !sequenceCheckedOnce ) )
@@ -764,6 +825,22 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		if( hidden.count( s.sliceName ) == 0 )
 			byArea.emplace_back( QuadArea( s ), &s );
 	}
+	// Rezine so naložene, a so vse skrite ("Hide all"): vsak piksel mora iti
+	// po poti "zunaj vseh rezin" (Show Original ali črno), kot pri vsaki
+	// skriti rezini. Brez tega bi ostalo 0 rezin in shader bi šel v namerni
+	// "nič naloženo" passthrough, torej bi "skrij vse" pokazal cel klip ne
+	// glede na Show Original. Spodaj se zato naloži en stolpec, ki ga noben
+	// piksel ne zadene (trik iz Random). Prehod v log enkrat.
+	const bool allSlicesHidden = byArea.empty() && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Delayer: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; everything is drawn as outside (Show Original)" )
+		                              .c_str()
+		                        : "Delayer: slices visible again (no longer all hidden)" );
+	}
 	if( byArea.size() > kMaxSlices )
 	{
 		if( lastTruncatedFrom != byArea.size() )
@@ -805,6 +882,10 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// current maximum delay in seconds whatever the unit (Frames convert with
 	// the measured frame rate, Beats with the host BPM); "unit" is the Unit
 	// dropdown's label.
+	// "effectiveDelay" (s) je zakasnitev, ki jo najgloblji korak res kaže:
+	// manj od "delay", dokler zgodovina ni dovolj globoka (pravkar dodana,
+	// Auto Reset, VRAM budget, neuspela alokacija). "delay" ostane zaradi
+	// združljivosti. "allHidden" samo, ko velja.
 	if( status.Due() )
 	{
 		static const char* const kUnitNames[] = { "Frames", "Seconds", "Beats" };
@@ -812,8 +893,11 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "sequence", StatusWriter::Pick( lastDropdownNames, sequenceIndex ) );
 		status.Add( "pattern", StatusWriter::Pick( lastPatternDropdownNames, patternIndex ) );
 		status.Add( "slices", totalSlots );
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Add( "delay", maxDelaySeconds );
+		status.Add( "effectiveDelay", delay::EffectiveDelaySeconds( history, now, delayValue, unit, maxDelaySeconds ) );
 		status.Add( "unit", kUnitNames[ std::min( std::max( unitIndex, 0 ), 2 ) ] );
 		status.Commit();
 	}
@@ -823,6 +907,9 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	std::vector< float > rowVerts23( rowVerts01.size(), 0.0f );
 	std::vector< float > rowShow( rowVerts01.size(), 0.0f );
 	int                  delayedSlices = 0;
+	int                  locateFailures = 0;// rezine, ki so zaradi LocateSlot pokazale živo sliko
+	int                  locateFailedSlot = -1;
+	int                  locateFailedAge  = 0;
 
 	for( int i = 0; i < totalSlots; ++i )
 	{
@@ -869,7 +956,14 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		int chunk = 0, layer = 0;
 		if( !delay::LocateSlot( history.AtAge( age ).slot, chunkSizes, chunk, layer ) )
 		{
+			// Ne bi se smelo zgoditi (slot zunaj kosov zgodovine). Ostane
+			// živa slika, a ne več tiho: spodaj en log na prehod.
 			rowShow[ o + 0 ] = kShowLive;
+			if( locateFailures++ == 0 )
+			{
+				locateFailedSlot = history.AtAge( age ).slot;
+				locateFailedAge  = age;
+			}
 			continue;
 		}
 		rowShow[ o + 0 ] = kShowHistory;
@@ -877,6 +971,23 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		rowShow[ o + 2 ] = static_cast< float >( layer );
 		rowShow[ o + 3 ] = static_cast< float >( age );// diagnostics only
 		++delayedSlices;
+	}
+
+	if( ( locateFailures > 0 ) != locateSlotFailureLogged )
+	{
+		locateSlotFailureLogged = locateFailures > 0;
+		if( locateSlotFailureLogged )
+		{
+			char buf[ 220 ];
+			std::snprintf( buf, sizeof( buf ),
+			               "Delayer: history slot %d (age %d) not in any chunk (%d chunk(s), capacity %d) -- %d slice(s) show the LIVE frame instead of the delayed one",
+			               locateFailedSlot, locateFailedAge, static_cast< int >( chunkSizes.size() ), history.Capacity(), locateFailures );
+			FFGLLog::LogToHost( buf );
+		}
+		else
+		{
+			FFGLLog::LogToHost( "Delayer: history slots resolve again (no slice falls back to the live frame)" );
+		}
 	}
 
 	ScopedShaderBinding shaderBinding( shader.GetGLID() );
@@ -888,6 +999,20 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts01.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowShow.data() );
+	}
+	else if( allSlicesHidden )
+	{
+		// Vse rezine skrite: en 1 px stolpec daleč izven platna s kShowNothing.
+		// Noben piksel ga ne zadene, zato vsi gredo po poti "zunaj vseh rezin"
+		// (live * ShowOriginal), ne v passthrough. Shader ostane nespremenjen.
+		const float offCanvas01[ 4 ] = { -10.0f, -10.0f, -9.0f, -10.0f };
+		const float offCanvas23[ 4 ] = { -9.0f, -9.0f, -10.0f, -9.0f };
+		const float nothing[ 4 ]     = { kShowNothing, 0.0f, 0.0f, 0.0f };
+		glActiveTexture( GL_TEXTURE1 );
+		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 	}
 	for( int c = 0; c < delay::kMaxChunks; ++c )
 	{
@@ -910,7 +1035,9 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", totalSlots );
+	// 0 rezin naloženih ostane SliceCount 0 = shaderjev passthrough; vse
+	// skrite pa 1 (stolpec zgoraj), torej "zunaj vseh rezin".
+	shader.Set( "SliceCount", allSlicesHidden ? 1 : totalSlots );
 	shader.Set( "ShowOriginal", showOriginal ? 1.0f : 0.0f );
 
 	if( !loggedRenderDiagnostics )

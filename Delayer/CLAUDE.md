@@ -88,7 +88,38 @@ once.
 - **No slices loaded at all**: the clip passes through untouched (Chaser's
   rule), so a missing XML reads as "no effect", not as a black wall.
 - Hidden slices (the editor's `hiddenSlices`) are dropped from the hit test and
-  read as outside.
+  read as outside. **That holds when every slice is hidden too** ("Hide all",
+  2026-12-13): before, zero visible slices fell into the `SliceCount 0`
+  passthrough above, so hiding everything showed the live clip whatever Show
+  Original said. Now, when the file has slices but none is visible, the plugin
+  uploads one never-hit column (a 1 px quad at (-10,-10), `kShowNothing`) with
+  `SliceCount 1`, so every pixel takes the "outside every slice" path (Show
+  Original or black). No shader change. Logged once per transition (`Delayer:
+  all N loaded slices are hidden in the editor; ...` / `slices visible again`);
+  the status file carries `allHidden: 1` while it holds.
+- **A history slot that can't be located shows the live frame, loudly.** If
+  `LocateSlot` ever fails for a slice's frame (a slot past the allocated
+  chunks; it should not happen), the slice still falls back to the live frame,
+  but one log line per transition names the slot, age, chunk count, capacity
+  and how many slices fell back (`Delayer: history slot S (age A) not in any
+  chunk ... -- K slice(s) show the LIVE frame instead of the delayed one`), and
+  another when slots resolve again.
+- **Load problems are named in the log, not hidden in a count.** A readable
+  screensetup file that is not valid XML logs `Delayer: screensetup PARSE FAILED:
+  <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
+  preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
+  logs `Delayer: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  (from `MissingPresetInfo`, the optional last argument of the parser copy). A
+  sequence file that fails to parse logs `Delayer: sequence file PARSE FAILED: <file>`
+  instead of the old `loaded 0 sequence(s)`, which a valid empty file also
+  printed. The fallback behaviour itself is unchanged (0 slices = passthrough,
+  broken sequence file = as if empty); only the log tells the cases apart.
+  **Recovery, same as Chaser:** while a preset is missing, the plugin checks the
+  tried paths' mtimes at most once a second (`missingPresetPaths`,
+  `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
+  appears or changes, so saving the preset in Arena brings the slices back
+  without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
+  keeps a present-but-broken file from reparsing every second.
 
 ## Units and time
 
@@ -329,6 +360,18 @@ delay **in seconds** whatever the unit (`DelaySeconds()`: Frames convert with
 the measured frame rate, Beats with the host BPM), and `unit` = the Unit
 dropdown's label (`Frames`/`Seconds`/`Beats`). No step fields: Delayer has no
 step.
+
+`effectiveDelay` (added 2026-12-13) is the delay in seconds a slice at
+**fraction 1** (the last step of a multi-step sequence) actually gets right
+now, i.e. the depth the history really holds for the requested Delay: now minus the capture time of the frame the
+per-slice code picks at fraction 1 (Frames: `FrameAge`, Seconds/Beats:
+`AgeForTime`), clamped to the oldest frame held. It is below `delay` while the
+history is not deep enough yet (just added, just reset, capped by the VRAM
+budget, or after an allocation failure), and 0 with one frame or none. It is
+computed by `delay::EffectiveDelaySeconds()` in `DelayMath`, unit-tested in
+`tools/test_delayer.cpp`. `delay` keeps its old meaning (the requested
+maximum) for compatibility. `allHidden: 1` appears only while every loaded
+slice is hidden.
 
 Rules (subfolder only, so Preferences' mtime moves at most once, on the
 first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic;

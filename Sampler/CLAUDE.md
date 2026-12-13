@@ -157,6 +157,13 @@ Shaders are read from disk only in `InitGL`: after a shader edit **remove and
 re-add the effect** (or restart Resolume). The screen setup and the sequence
 file reload live.
 
+The log tells every fallback apart from a valid empty result (root
+`CLAUDE.md` → "Fallbacks are loud"): `Sampler: sequence file PARSE FAILED`
+(a *missing* file is still silent, it is normal here), `Sampler: screensetup
+PARSE FAILED` and `Sampler: preset '<name>' … not found in …` (re-checked once
+a second until it appears). `InitGL` logs the shader byte counts first (added
+2026-12-13; it was the one log the siblings had and Sampler did not).
+
 ## Verifying without Resolume
 
 Verified before the user ever loaded it, by driving the **real plugin class**

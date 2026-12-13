@@ -358,17 +358,26 @@ void RandomPlugin::ReloadHiddenSlicesIfChanged()
 	if( fileReadable && needsReparse )
 	{
 		std::vector< ChaserSequence > ignoredSequences;
-		if( !ParseSequenceFile( resolvedPath, ignoredSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes ) )
+		const bool                    parsed = ParseSequenceFile( resolvedPath, ignoredSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes );
+		if( !parsed )
 		{
 			hiddenSliceNames.clear();
 			cachedViews.clear();
 			cachedEnvelopes.clear();
 		}
 		lastSequenceMTime = currentMTime;
-		FFGLLog::LogToHost( ( "Random: " + std::to_string( hiddenSliceNames.size() ) + " hidden slice(s), " +
-		                      std::to_string( cachedViews.size() ) + " view(s), " +
-		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
-		                        .c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "0 hidden slice(s), 0 view(s)"). Obnašanje ostane isto: All,
+		// nobena rezina skrita.
+		if( parsed )
+			FFGLLog::LogToHost( ( "Random: " + std::to_string( hiddenSliceNames.size() ) + " hidden slice(s), " +
+			                      std::to_string( cachedViews.size() ) + " view(s), " +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
+			                        .c_str() );
+		else
+			FFGLLog::LogToHost( ( "Random: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no views, envelopes or hidden list, drawing All" )
+			                        .c_str() );
 		UpdateViewDropdownIfChanged();
 		UpdateEnvelopeDropdownIfChanged();
 	}
@@ -515,25 +524,77 @@ void RandomPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Obnašanje ostane isto (0 rezin -> klip gre skozi), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "Random: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "Random: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		FFGLLog::LogToHost( ( "Random: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath ).c_str() );
 	}
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
 	{
 		allSlicesFromFile.clear();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "Random: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -638,6 +699,21 @@ FFResult RandomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	{
 		lastEmptyViewWarned.clear();
 	}
+	// Enako za "All", ko so vse naložene rezine skrite ("Hide all"): tudi to
+	// mora biti črno, ne passthrough "nič naloženo". Prej je to varovalo le
+	// prazen View. Prehod v log enkrat. drawNothing spodaj pokrije oba
+	// primera; "All" brez naloženih rezin ostane passthrough.
+	const bool allSlicesHidden = !view && byArea.empty() && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Random: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; nothing is drawn" )
+		                              .c_str()
+		                        : "Random: slices visible again (no longer all hidden)" );
+	}
+	const bool drawNothing = byArea.empty() && ( view || allSlicesHidden );
 	// Past the texture's width the rest are dropped in file order, and said
 	// so once per distinct count -- a silent cut looks like a parser bug.
 	if( byArea.size() > kMaxSlicesCap )
@@ -741,6 +817,10 @@ FFResult RandomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", selectionsMade );
 		status.Add( "selected", selectionHistory.empty() ? 0 : static_cast< int >( selectionHistory.front().first.size() ) );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -783,8 +863,9 @@ FFResult RandomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowOpacity.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
-	else if( view )
+	else if( drawNothing )
 	{
+		// (Isto velja za "All" z vsemi rezinami skritimi, glej drawNothing.)
 		// A custom view that matches no slice must draw NOTHING. With
 		// SliceCount 0 the shader passes the whole clip through -- the right
 		// failure mode when no slices loaded at all, and exactly the wrong one
@@ -815,7 +896,7 @@ FFResult RandomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
 	// "All" with nothing loaded keeps SliceCount 0, the shader's passthrough.
-	shader.Set( "SliceCount", ( view && totalSlots == 0 ) ? 1 : totalSlots );
+	shader.Set( "SliceCount", drawNothing ? 1 : totalSlots );
 	shader.Set( "Scaling", std::min( std::max( scaling, 0 ), 2 ) );
 
 	quad.Draw();

@@ -171,7 +171,12 @@ function monitorLine( inst )
 		parts.push( `step ${ inst.stepIndex + 1 }/${ inst.stepCount }` );
 	if( typeof inst.selected === 'number' )
 		parts.push( `${ inst.selected } lit` );
-	if( typeof inst.slices === 'number' )
+	// Chaser javi allHidden, ko so skrite vse nalozene rezine: takrat je
+	// stena crna. Samo "0 slices" tega ne loci od "nic nalozeno", kjer
+	// plugin klip spusti skozi.
+	if( inst.allHidden )
+		parts.push( 'all slices hidden (wall black)' );
+	else if( typeof inst.slices === 'number' )
 		parts.push( `${ inst.slices } slices` );
 	return parts.join( ' · ' );
 }

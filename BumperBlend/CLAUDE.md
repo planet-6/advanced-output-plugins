@@ -56,6 +56,11 @@ ChaserBlend/CLAUDE.md → "Why no Scaling".
   files. `shaders/bumper_blend.frag` is a verbatim copy of
   `../ChaserBlend/shaders/chaser_blend.frag`, with only the first two comment
   lines changed.
+- Logging follows the root `CLAUDE.md` → "Fallbacks are loud": `BumperBlend:
+  sequence file PARSE FAILED`, `BumperBlend: screensetup PARSE FAILED`, `BumperBlend: preset
+  '<name>' … not found in …` (re-checked once a second until it appears), and
+  `InitGL` logs the shader byte counts first (added 2026-12-13, as ChaserBlend
+  already did).
 
 ## Verified without Resolume (`scratchpad/phaseD4/`, fake HOME)
 

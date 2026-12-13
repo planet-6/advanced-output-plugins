@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdlib>
+#include <iterator>
 
 namespace
 {
@@ -28,7 +29,10 @@ tinyxml2::XMLElement* FindScreenSetupElement( tinyxml2::XMLElement* el )
 // left of the Advanced Output window. Both known locations are tried: Arena
 // 7 uses "Presets/Advanced Output", while resolume.com's own docs still
 // document the Arena 5 "presets/screensetup" path.
-std::string ResolvePresetPath( const std::string& presetName )
+//
+// outTried (neobvezno) dobi vse preizkusene poti, da klicatelj lahko pove,
+// kje je iskal, ko preseta ni nikjer.
+std::string ResolvePresetPath( const std::string& presetName, std::vector< std::string >* outTried = nullptr )
 {
 	const char*       home = std::getenv( "HOME" );
 	const std::string base = std::string( home ? home : "" ) + "/Documents/Resolume Arena/Presets/";
@@ -38,6 +42,8 @@ std::string ResolvePresetPath( const std::string& presetName )
 		base + "screensetup/" + presetName + ".xml",
 	};
 
+	if( outTried )
+		outTried->assign( std::begin( candidates ), std::end( candidates ) );
 	for( const std::string& candidate : candidates )
 	{
 		tinyxml2::XMLDocument probe;
@@ -73,13 +79,15 @@ std::string ExtractSliceName( tinyxml2::XMLElement* sliceEl )
 }
 }// namespace
 
-bool ParseScreenSetupXml( const std::string& path, std::vector< SliceInfo >& outSlices, float& outCompWidth, float& outCompHeight, std::string* outGeometryPath )
+bool ParseScreenSetupXml( const std::string& path, std::vector< SliceInfo >& outSlices, float& outCompWidth, float& outCompHeight, std::string* outGeometryPath, MissingPresetInfo* outMissingPreset )
 {
 	outSlices.clear();
 	outCompWidth  = 0.0f;
 	outCompHeight = 0.0f;
 	if( outGeometryPath )
 		*outGeometryPath = path;
+	if( outMissingPreset )
+		*outMissingPreset = MissingPresetInfo();
 
 	tinyxml2::XMLDocument doc;
 	if( doc.LoadFile( path.c_str() ) != tinyxml2::XML_SUCCESS )
@@ -113,11 +121,19 @@ bool ParseScreenSetupXml( const std::string& path, std::vector< SliceInfo >& out
 		const char* presetName = root->Attribute( "presetFile" );
 		if( presetName && presetName[ 0 ] != '\0' )
 		{
-			const std::string presetPath = ResolvePresetPath( presetName );
+			std::vector< std::string > tried;
+			const std::string          presetPath = ResolvePresetPath( presetName, &tried );
 			// One hop only: a preset file carries <screens>, so it can never
 			// send us round again.
 			if( !presetPath.empty() && presetPath != path )
 				return ParseScreenSetupXml( presetPath, outSlices, outCompWidth, outCompHeight, outGeometryPath );
+			// Preseta ni nikjer: obnasanje ostane enako (prazen seznam, true),
+			// le razlog gre klicatelju, da 0 rezin ni videti kot veljavna stena.
+			if( presetPath.empty() && outMissingPreset )
+			{
+				outMissingPreset->presetName = presetName;
+				outMissingPreset->triedPaths = tried;
+			}
 		}
 	}
 

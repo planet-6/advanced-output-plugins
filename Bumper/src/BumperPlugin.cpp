@@ -323,25 +323,77 @@ void BumperPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Obnašanje ostane isto (0 rezin -> klip gre skozi), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "Bumper: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "Bumper: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		FFGLLog::LogToHost( ( "Bumper: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath ).c_str() );
 	}
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
 	{
 		allSlicesFromFile.clear();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "Bumper: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -380,7 +432,8 @@ void BumperPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, nullptr, &cachedEnvelopes ) )
+		const bool parsed = ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, nullptr, &cachedEnvelopes );
+		if( !parsed )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
@@ -388,9 +441,17 @@ void BumperPlugin::ReloadSequenceFileIfChanged()
 		}
 		lastSequenceMTime = currentMTime;
 		RebuildStepSets();
-		FFGLLog::LogToHost( ( "Bumper: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
-		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
-		                        .c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "loaded 0 sequence(s)"). Obnašanje ostane isto: brez
+		// sekvence vse vidne rezine svetijo (gate 1).
+		if( parsed )
+			FFGLLog::LogToHost( ( "Bumper: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
+			                        .c_str() );
+		else
+			FFGLLog::LogToHost( ( "Bumper: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no sequences, envelopes or hidden list" )
+			                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
 		UpdateEnvelopeDropdownIfChanged();
 	}
@@ -615,6 +676,21 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		if( hidden.count( s.sliceName ) == 0 )
 			byArea.emplace_back( QuadArea( s ), &s );
 	}
+	// Rezine so naložene, a so vse skrite ("Hide all"): stena mora biti ČRNA.
+	// Brez tega bi ostalo 0 rezin in shader bi šel v namerni "nič naloženo"
+	// passthrough, torej bi "skrij vse" pokazal cel klip -- ravno obratno od
+	// zahtevanega. Spodaj se zato naloži en stolpec, ki ga noben piksel ne
+	// zadene (enak trik kot prazen View v Random). Prehod v log enkrat.
+	const bool allSlicesHidden = byArea.empty() && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Bumper: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; the wall is drawn black" )
+		                              .c_str()
+		                        : "Bumper: slices visible again (no longer all hidden)" );
+	}
 	// Past the texture's width the rest are dropped in file order, and said
 	// so once per distinct count -- a silent cut looks like a parser bug.
 	if( byArea.size() > kMaxSlices )
@@ -701,6 +777,10 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", chosen ? FloorModInt( currentStepIndex, effectiveStepCount ) : 0 );
 		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -819,6 +899,22 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowOpacity.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
+	else if( allSlicesHidden )
+	{
+		// Vse rezine skrite: en 1 px stolpec daleč izven platna z opacity 0.
+		// Noben piksel ga ne zadene, zato vsi gredo po običajni poti "izven
+		// vseh rezin" (opacity 0) in stena je črna, ne passthrough. Kopija
+		// trika iz Random (prazen View); shader ostane nespremenjen.
+		const float offCanvas01[ 4 ] = { -10.0f, -10.0f, -9.0f, -10.0f };
+		const float offCanvas23[ 4 ] = { -9.0f, -9.0f, -10.0f, -9.0f };
+		const float nothing[ 4 ]     = { 0.0f, 0.0f, 0.0f, 0.0f };
+		glActiveTexture( GL_TEXTURE1 );
+		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+		glActiveTexture( GL_TEXTURE0 );
+	}
 
 	ScopedSamplerActivation activateSampler( 0 );
 	Scoped2DTextureBinding  textureBinding( inputTexture.Handle );
@@ -828,7 +924,9 @@ FFResult BumperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", totalSlots );
+	// 0 rezin naloženih ostane SliceCount 0 = shaderjev passthrough; vse
+	// skrite pa 1 (stolpec zgoraj), torej črno.
+	shader.Set( "SliceCount", allSlicesHidden ? 1 : totalSlots );
 	shader.Set( "Scaling", std::min( std::max( scaling, 0 ), 2 ) );
 
 	quad.Draw();

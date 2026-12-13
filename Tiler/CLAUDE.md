@@ -455,6 +455,12 @@ disk only in `InitGL`, so **remove and re-add the effect** (or restart
 Resolume) after any shader edit. XML and JSON, by contrast, live-reload within
 a frame — always tell the user which of the two applies.
 
+The log tells every fallback apart from a valid empty result (root
+`CLAUDE.md` → "Fallbacks are loud"): `Tiler: sequence file PARSE FAILED`,
+`Tiler: screensetup PARSE FAILED` and `Tiler: preset '<name>' … not found in
+…` (re-checked once a second until it appears). `InitGL` logs the shader byte
+counts first.
+
 ## Verifying without Resolume
 
 Everything claimed above was measured offscreen before the user opened Arena.

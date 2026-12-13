@@ -151,6 +151,12 @@ handful of steps on a real ~80-slice wall, and the user explicitly asked for
 - Auto-saves (debounced ~300ms) via an **atomic** write (`.tmp` +
   `os.replace`), so the FFGL plugin — which polls `ChaserSequences.json`'s
   mtime every frame — never reads a half-written file mid-save.
+  Since 2026-12-13 the temp file is **unique per write**
+  (`tempfile.mkstemp`, `.<name>.<random>.tmp` in the same folder, the old
+  file's permissions copied over) and every write holds one `_write_lock`:
+  `ThreadingHTTPServer` runs requests in parallel threads, and two saves (the
+  debounced one and an explicit one, or the unload beacon) used to write the
+  same fixed `<path>.tmp` at once.
 - Fully decoupled from the FFGL plugin at runtime: no socket/IPC, the
   plugin only ever reads the JSON file from disk and works fine whether the
   server is running or not.
@@ -224,6 +230,35 @@ Two fixes, both load-bearing:
   guard: the client no longer sends it, but the server would still have taken
   it. Two locks on the same door, because the cost of being wrong is somebody's
   whole show.
+
+**A corrupt `ChaserProjects.json` is no longer "first run" (2026-12-13).**
+`load_projects()` used to return `None` for both a missing and a corrupt
+file, and the client then "migrated" a single `Default` project out of
+`ChaserSequences.json` and saved it straight over the file, silently wiping
+every other project. Now:
+
+- `read_projects_file()` tells `missing` / `corrupt` / `ok` apart (broken
+  JSON, unreadable bytes, or a value without a `projects` list = corrupt).
+- `preserve_corrupt_projects()` **renames** a corrupt file to
+  `ChaserProjects.json.corrupt-<YYYYmmdd-HHMMSS>` (never deleted) and prints
+  one line to stderr. `GET /api/state` calls it and returns
+  `projectsCorrupt: {backup, reason}`; `POST /api/state` calls it too before
+  writing (a file that went corrupt while the editor was open is kept, then
+  the editor's newer state is saved) and returns the same field.
+- While no new `ChaserProjects.json` exists, `GET /api/state` keeps reporting
+  the newest `.corrupt-*` copy, so a reload or a server restart still warns.
+- The client (`loadState()` / `init()`) still rebuilds a `Default` project
+  from the plugin file as an emergency view, but **skips the startup save**,
+  shows a blocking `uiAlert` naming the kept copy, and marks the status line.
+  The new file is written only on the user's first real edit. Restoring the
+  other projects is manual: they are in the kept copy. For the rest of that
+  session the client sends `projectPlugins: null`, so the server does not
+  prune leftover `ChaserSequences - <name>.json` files, which may be the only
+  other copy of those projects' sequences.
+- Tested against scratch copies only (`scratchpad/chaser_server/test_server.py`
+  in that session): half-written JSON, wrong shape, reload after rename,
+  save after rename, corrupt-while-open, 8 threads x 50 concurrent
+  `save_json` calls (no errors, no temp files left, mode 0644).
 
 `scratchpad/pmtest/regress.js` runs the real `app.js` against a DOM stub with
 `pixelmap.js` deliberately absent and asserts that no `/api/state` POST
@@ -396,6 +431,22 @@ Rules both implementations follow:
   on `AdvancedOutput.xml`. Editing a setup in Arena rewrites the *preset* and
   leaves the pointer untouched, so watching only the pointer means the
   reload never fires.
+- **A `presetFile` that resolves in neither folder is logged with its reason**
+  (Chaser, 2026-12-13): the parser still returns `true` with an empty list
+  (0 slices -> pass-through, unchanged), but fills the optional
+  `MissingPresetInfo` (preset name + the paths it tried), and Chaser logs
+  `preset '<name>' (presetFile in ...) not found (or not valid XML) in <paths>
+  -- 0 slices, the
+  clip passes through unmasked` instead of a bare `loaded 0 slice(s)`. Chaser
+  then checks those paths' mtimes at most once a second and reparses when one
+  appears or changes, so saving the preset in Arena recovers without the
+  pointer having to change. A screensetup file tinyxml2 cannot parse now logs
+  `screensetup PARSE FAILED`, and a sequence file `SequenceFileParser` rejects
+  logs `sequence file PARSE FAILED ... playing All Slices` instead of
+  `loaded 0 sequence(s)`. **Only Chaser's copy has this so far**: the new
+  parameter has a default, so the other ten copies of
+  `ScreenSetupParser.{h,cpp}` still compile unchanged, but they are no longer
+  byte-identical to Chaser's until the change is copied across.
 
 `Bumper/` and `Random/` carry their own verbatim copies of
 `ScreenSetupParser.{h,cpp}` and got the same fix plus the same
@@ -1273,6 +1324,10 @@ change. What the fields mean:
   selections made, with `selected` = size of the newest selection still fading
   (0 = wall dark) and `mode`. Wiper adds `mode`; its Manual `stepIndex` is the
   last Next-fired step.
+- Chaser adds `"allHidden":1` only while every loaded slice is hidden (the
+  wall is then black, see "Hidden slices"); the monitor shows `all slices
+  hidden (wall black)` instead of `0 slices`, which would otherwise read like
+  "nothing loaded".
 - `instance` is the plugin's own `instanceId` where it has one (so it matches
   `created instance #N` in the log), else StatusWriter's own per-bundle counter.
 - **MaskBlend writes nothing** — it has no slices, sequence or project, so a
@@ -1798,6 +1853,17 @@ asked for.
   was caught. It was never needed either: the plugins filter hidden slices
   out of their slice list, so a hidden name sitting in a step is simply
   never looked up. Hiding has to be fully reversible.
+- **"Hide all" draws the wall black (Chaser, 2026-12-13).** With every loaded
+  slice hidden the filtered list was empty, and `chaser.frag`'s deliberate
+  `SliceCount == 0` "nothing loaded" fallback then passed the whole clip
+  through -- the opposite of what hiding asks for. Chaser now uploads one
+  never-hit column (a 1 px quad off the canvas, opacity 0) and sets
+  `SliceCount 1`, the same trick as Random's empty View; no shader change.
+  Zero slices *loaded* still passes through. The transition is logged once
+  each way (`all N loaded slices are hidden in the editor; the wall is drawn
+  black` / `slices visible again`) and the status file carries `allHidden`.
+  Bumper, Random (its All view) and the blends carry their own copy of this
+  filter; check them separately.
 - Hidden slices are drawn in the editor as a dashed **outline with no
   fill**, in a first pass underneath the visible ones. Both details matter:
   a hidden slice is typically a large one covering the whole stage (that is

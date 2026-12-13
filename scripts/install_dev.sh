@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# $1: path to the built .bundle (CMake passes $<TARGET_BUNDLE_DIR:SliceEdge>)
+# $1: path to the built .bundle (CMake passes $<TARGET_BUNDLE_DIR:<plugin target>>)
 BUNDLE_SRC="$1"
 BUNDLE_NAME="$(basename "$BUNDLE_SRC")"
 EXTRA_EFFECTS_DIR="$HOME/Documents/Resolume/Extra Effects"

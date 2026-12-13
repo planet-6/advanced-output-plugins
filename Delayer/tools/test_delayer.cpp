@@ -369,6 +369,29 @@ static void TestEndToEnd()
 	}
 }
 
+// Status "effectiveDelay": zakasnitev, ki jo najgloblji korak res kaže, ne
+// zahtevana. Ista zgodovina kot v TestEndToEnd: 32 okvirjev pri 60 fps.
+static void TestEffectiveDelay()
+{
+	History h;
+	CHECK( EffectiveDelaySeconds( h, 0.0, 12.0f, Unit::Frames, 0.2 ) == 0.0 );// prazna
+	h.AddSlots( 0, 32 );
+	h.Push( 0.0 );
+	CHECK( EffectiveDelaySeconds( h, 0.0, 12.0f, Unit::Frames, 0.2 ) == 0.0 );// en okvir
+	for( int n = 1; n <= 40; ++n )
+		h.Push( n / 60.0 );
+	const double now = 40 / 60.0;
+	// Dovolj zgodovine: enako zahtevani.
+	CHECK( Near( EffectiveDelaySeconds( h, now, 12.0f, Unit::Frames, 12.0 / 60.0 ), 12.0 / 60.0 ) );
+	CHECK( Near( EffectiveDelaySeconds( h, now, 0.3f, Unit::Seconds, 0.3 ), 0.3 ) );
+	// Premalo zgodovine (31 okvirjev nazaj): omejeno na najstarejši okvir.
+	CHECK( Near( EffectiveDelaySeconds( h, now, 50.0f, Unit::Frames, 50.0 / 60.0 ), 31.0 / 60.0 ) );
+	CHECK( Near( EffectiveDelaySeconds( h, now, 1.0f, Unit::Beats, DelaySeconds( 1.0f, Unit::Beats, 100.0f, 60.0f ) ), 31.0 / 60.0 ) );
+	// Delay 0: nič zakasnjeno.
+	CHECK( EffectiveDelaySeconds( h, now, 0.0f, Unit::Frames, 0.0 ) == 0.0 );
+	CHECK( EffectiveDelaySeconds( h, now, 0.0f, Unit::Seconds, 0.0 ) == 0.0 );
+}
+
 int main()
 {
 	TestStepMapping();
@@ -377,6 +400,7 @@ int main()
 	TestVram();
 	TestResolutionAndTime();
 	TestEndToEnd();
+	TestEffectiveDelay();
 	std::printf( "%d checks, %d failure(s)\n", checks, failures );
 	return failures ? 1 : 0;
 }

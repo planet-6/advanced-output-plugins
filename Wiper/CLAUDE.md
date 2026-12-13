@@ -284,6 +284,13 @@ only in `InitGL`, so **remove and re-add the effect** (or restart Resolume)
 after a shader edit. The XML and the JSON (directions included) live-reload
 within a frame.
 
+The log tells every fallback apart from a valid empty result (root
+`CLAUDE.md` → "Fallbacks are loud"): `Wiper: sequence file PARSE FAILED`,
+`Wiper: directions PARSE FAILED` (every slice on Auto; the `loaded …` line
+then says `directions PARSE FAILED` instead of a count), `Wiper: screensetup
+PARSE FAILED` and `Wiper: preset '<name>' … not found in …` (re-checked once a
+second until it appears). `InitGL` logs the shader byte counts first.
+
 `tools/run_tests.sh` builds with UBSan and libc++'s debug hardening (bounds
 checks on every container access, which the parser fuzzing relies on).
 **AddressSanitizer is opt-in (`WIPER_ASAN=1`)**: on the machine this was

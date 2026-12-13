@@ -149,6 +149,10 @@ first.
 - The first-render log line prints both inputs' sizes **and the Opacity the
   host sent**. It is the cheapest way to learn what Arena does with a blend's
   Opacity.
+- Fallbacks are logged apart from a valid empty result (root `CLAUDE.md` →
+  "Fallbacks are loud"): `ChaserBlend: sequence file PARSE FAILED`,
+  `ChaserBlend: screensetup PARSE FAILED`, `ChaserBlend: preset '<name>' … not
+  found in …` (re-checked once a second until it appears).
 
 ## Copies (kept in step by hand)
 

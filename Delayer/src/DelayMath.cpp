@@ -265,4 +265,15 @@ std::vector< std::pair< int, int > > History::Migrate( int newCapacity )
 	capacity = std::max( newCapacity, 0 );
 	return copies;
 }
+
+double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds )
+{
+	if( history.Size() <= 1 )
+		return 0.0;
+	int age = unit == Unit::Frames ? FrameAge( delay, 1.0f ) : history.AgeForTime( nowSeconds - maxDelaySeconds );
+	age     = std::min( age, history.Size() - 1 );
+	if( age <= 0 )
+		return 0.0;
+	return std::max( 0.0, nowSeconds - history.AtAge( age ).time );
+}
 }// namespace delay

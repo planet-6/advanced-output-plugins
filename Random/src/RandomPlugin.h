@@ -119,6 +119,16 @@ private:
 	// has to be watched as well or the reload never fires.
 	std::string                     lastGeometryPath;
 	std::filesystem::file_time_type lastGeometryMTime{};
+	// AdvancedOutput.xml kaže na presetFile, ki ga ni: poti, kjer smo ga
+	// iskali, in njihov mtime ob zadnjem branju (min() = datoteke ni). Dokler
+	// seznam ni prazen, se največ enkrat na sekundo preveri, ali se je katera
+	// pojavila ali spremenila, in takrat ponovno prebere (sicer bi ostalo 0
+	// rezin, dokler se kazalec sam ne spremeni). Primerja se mtime, ne samo
+	// obstoj, da obstoječ a pokvarjen preset ne sproži branja vsako sekundo.
+	// Enako kot v Chaserju.
+	std::vector< std::string >                     missingPresetPaths;
+	std::vector< std::filesystem::file_time_type > missingPresetMTimes;
+	std::chrono::steady_clock::time_point          nextMissingPresetCheck{};
 	std::vector< SliceInfo >        allSlicesFromFile;
 
 	// -- Hidden-slice list, read from the same JSON the editor writes --
@@ -141,6 +151,9 @@ private:
 	// Visible-slice count last reported as over the texture's width (0 = not
 	// truncated), so the truncation is logged once, not every frame.
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "All, vse naložene rezine so skrite" (stena
+	// črna). Da se prehod zapiše v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
 
 	// The Sequence Editor's monitor file (ChaserStatus/), rewritten at most
 	// once a second from ProcessOpenGL and removed with the instance.

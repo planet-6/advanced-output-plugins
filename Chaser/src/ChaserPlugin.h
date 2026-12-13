@@ -1,5 +1,6 @@
 #pragma once
 #include <FFGLSDK.h>
+#include <chrono>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -132,6 +133,15 @@ private:
 	// has to be watched as well or the reload never fires.
 	std::string                     lastGeometryPath;
 	std::filesystem::file_time_type lastGeometryMTime{};
+	// AdvancedOutput.xml kaze na presetFile, ki ga ni: poti, kjer smo ga
+	// iskali, in njihov mtime ob zadnjem branju (min() = datoteke ni). Dokler
+	// seznam ni prazen, se najvec enkrat na sekundo preveri, ali se je katera
+	// pojavila ali spremenila, in takrat ponovno prebere (sicer bi ostalo 0
+	// rezin, dokler se kazalec sam ne spremeni). Primerja se mtime, ne samo
+	// obstoj, da obstojec a pokvarjen preset ne sprozi branja vsako sekundo.
+	std::vector< std::string >                     missingPresetPaths;
+	std::vector< std::filesystem::file_time_type > missingPresetMTimes;
+	std::chrono::steady_clock::time_point          nextMissingPresetCheck{};
 	std::vector< SliceInfo >        allSlicesFromFile;
 
 	// -- Sequence JSON cache (same technique) --
@@ -152,6 +162,9 @@ private:
 	// The visible-slice count last reported as over kMaxSlices (0 = not
 	// truncated), so the truncation is logged once, not every frame.
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse nalozene rezine so skrite" (stena crna).
+	// Da se prehod zapise v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
 	// Two dropdowns over one flat sequence list: the generated patterns and
 	// the user's own. The index vectors map a dropdown position back to a
 	// slot in cachedSequences, so neither dropdown has to care where its

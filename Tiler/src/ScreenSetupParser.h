@@ -55,8 +55,22 @@ struct SliceInfo
 // from, which is NOT `path` when a presetFile was followed. Callers that
 // mtime-gate their reloads must watch that file too, or edits to the preset
 // go unnoticed.
+//
+// outMissingPreset (neobvezno): ce datoteka kaze na presetFile, ki ga ni v
+// nobeni od znanih map, parser se vedno vrne true s praznim seznamom (to je
+// namerno, 0 rezin -> passthrough), a tu pove, KATERI preset manjka in katere
+// poti je preizkusil. Tako klicatelj lahko zapise razlog v log namesto
+// dvoumnega "loaded 0 slice(s)" in spremlja te poti, da se popravi sam,
+// ko preset nastane.
+struct MissingPresetInfo
+{
+	std::string                presetName;// prazno = nic ne manjka
+	std::vector< std::string > triedPaths;
+};
+
 bool ParseScreenSetupXml( const std::string& path,
                            std::vector< SliceInfo >& outSlices,
                            float& outCompWidth,
                            float& outCompHeight,
-                           std::string* outGeometryPath = nullptr );
+                           std::string* outGeometryPath = nullptr,
+                           MissingPresetInfo* outMissingPreset = nullptr );

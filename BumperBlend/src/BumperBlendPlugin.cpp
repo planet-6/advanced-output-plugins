@@ -335,25 +335,77 @@ void BumperBlendPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Vedenje ostane isto (0 rezin), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "BumperBlend: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "BumperBlend: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the wet input passes through everywhere (plain crossfade)" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 		FFGLLog::LogToHost( ( "BumperBlend: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath ).c_str() );
 	}
 	else if( !fileReadable && ( lastXmlReadable || !xmlCheckedOnce ) )
 	{
 		allSlicesFromFile.clear();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "BumperBlend: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -392,7 +444,8 @@ void BumperBlendPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, nullptr, &cachedEnvelopes ) )
+		const bool parsed = ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, nullptr, &cachedEnvelopes );
+		if( !parsed )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
@@ -400,9 +453,16 @@ void BumperBlendPlugin::ReloadSequenceFileIfChanged()
 		}
 		lastSequenceMTime = currentMTime;
 		RebuildStepSets();
-		FFGLLog::LogToHost( ( "BumperBlend: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
-		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
-		                        .c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "loaded 0 ..."). Vedenje ostane isto kot pri prazni datoteki.
+		if( parsed )
+			FFGLLog::LogToHost( ( "BumperBlend: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
+			                        .c_str() );
+		else
+			FFGLLog::LogToHost( ( "BumperBlend: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no sequences or hidden list, playing All Slices" )
+			                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
 		UpdateEnvelopeDropdownIfChanged();
 	}
@@ -565,6 +625,18 @@ FFResult BumperBlendPlugin::InitGL( const FFGLViewportStruct* vp )
 {
 	std::string vertexSource   = kGLSLVersion + LoadShaderFile( "bumper_blend.vert" );
 	std::string fragmentSource = kGLSLVersion + LoadShaderFile( "bumper_blend.frag" );
+
+	// Enkrat ob nalaganju instance, kot v Wiper/Tiler/ChaserBlend: velikosti
+	// shaderjev povedo, ali se je datoteka sploh prebrala (le dolžina vrstice
+	// kGLSLVersion = datoteke ni), saj spodnji "InitGL FAILED" pove le, da
+	// prevajanje ni uspelo.
+	{
+		char buf[ 256 ];
+		std::snprintf( buf, sizeof( buf ), "BumperBlend: InitGL -- vert %zu bytes, frag %zu bytes, viewport %ux%u",
+		               vertexSource.size(), fragmentSource.size(),
+		               vp ? vp->width : 0u, vp ? vp->height : 0u );
+		FFGLLog::LogToHost( buf );
+	}
 
 	if( !shader.Compile( vertexSource.c_str(), fragmentSource.c_str() ) )
 	{

@@ -119,6 +119,16 @@ private:
 	bool                            xmlCheckedOnce  = false;
 	std::string                     lastGeometryPath;
 	std::filesystem::file_time_type lastGeometryMTime{};
+	// AdvancedOutput.xml kaže na presetFile, ki ga ni: poti, kjer smo ga
+	// iskali, in njihov mtime ob zadnjem branju (min() = datoteke ni). Dokler
+	// seznam ni prazen, se največ enkrat na sekundo preveri, ali se je katera
+	// pojavila ali spremenila, in takrat ponovno prebere (sicer bi ostalo 0
+	// rezin, dokler se kazalec sam ne spremeni). Primerja se mtime, ne samo
+	// obstoj, da obstoječ a pokvarjen preset ne sproži branja vsako sekundo.
+	// Enako kot v Chaserju.
+	std::vector< std::string >                     missingPresetPaths;
+	std::vector< std::filesystem::file_time_type > missingPresetMTimes;
+	std::chrono::steady_clock::time_point          nextMissingPresetCheck{};
 	std::vector< SliceInfo >        allSlicesFromFile;
 
 	// -- Sequence JSON cache --
@@ -130,6 +140,12 @@ private:
 	std::vector< std::string >      hiddenSliceNames;
 	std::vector< std::vector< std::unordered_set< std::string > > > cachedStepSets;
 	size_t                          lastTruncatedFrom = 0;
+	// Ali je bil zadnji frame "vse naložene rezine so skrite" (vse kot zunaj
+	// rezin). Da se prehod zapiše v log enkrat, ne vsak frame.
+	bool                            allHiddenLogged = false;
+	// Ali je LocateSlot v zadnjem frameu odpovedal (rezina je zato pokazala
+	// živo sliko namesto zakasnjene). Log enkrat na prehod, ne vsak frame.
+	bool                            locateSlotFailureLogged = false;
 
 	std::vector< std::string > lastDropdownNames;
 	std::string                lastSelectedSequenceName;

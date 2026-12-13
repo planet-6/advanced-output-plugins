@@ -121,6 +121,30 @@ sequence file (`{name, slices}`; `slices` = the slices *visible* in that view).
   empty or unmatched view that would flash the whole clip onto the wall, so the
   plugin uploads one column with an inside-out bounding box instead, which
   every pixel rejects.
+- **`All` with every slice hidden ("Hide all") draws no outline either**
+  (2026-12-13). The guard above only covered custom views, so `All` with every
+  loaded slice in `hiddenSlices` fell into the passthrough and showed the whole
+  clip. `drawNothing` now covers both cases with the same inside-out column, so
+  every pixel takes the "outside every slice" path and Show Original still
+  applies. Logged once per transition (`Outliner: all N loaded slices are hidden
+  in the editor; no outline is drawn` / `slices visible again`); the status file
+  carries `allHidden: 1` while it holds. Zero slices loaded keeps the passthrough.
+- **Load problems are named in the log, not hidden in a count.** A readable
+  screensetup file that is not valid XML logs `Outliner: screensetup PARSE FAILED:
+  <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
+  preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
+  logs `Outliner: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  (from `MissingPresetInfo`, the optional last argument of the parser copy). A
+  sequence file that fails to parse logs `Outliner: sequence file PARSE FAILED: <file>`
+  instead of the old `loaded 0 sequence(s)`, which a valid empty file also
+  printed. The fallback behaviour itself is unchanged (0 slices = passthrough,
+  broken sequence file = as if empty); only the log tells the cases apart.
+  **Recovery, same as Chaser:** while a preset is missing, the plugin checks the
+  tried paths' mtimes at most once a second (`missingPresetPaths`,
+  `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
+  appears or changes, so saving the preset in Arena brings the slices back
+  without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
+  keeps a present-but-broken file from reparsing every second.
 - **Pinned by NAME, same rules as Sequence.** `selectedViewName` is
   authoritative, `""` means `All` (so a custom view literally named "All" stays
   distinct). A placeholder-only list (missing or half-written file, or a
@@ -245,6 +269,9 @@ Mechanics, all in `ProcessOpenGL` / `ReloadSequenceFileIfChanged`:
 - Only non-auto entries are kept, in a name → direction hash map. An older file
   leaves it empty and the per-slice loop never looks a name up. A broken
   (half-written) file, a deleted file and a removed key all empty it → Auto.
+  A broken file is no longer silent: `ParseDirectionsFile`'s return value is
+  checked and a failure logs `Outliner: slice directions PARSE FAILED: <file>
+  -- every slice on auto direction` (2026-12-13).
 - Names match the XML's UTF-8 names with `\uXXXX` fully decoded (the
   DirectionsParser does that; the shared SequenceFileParser does not — see
   `../Wiper/CLAUDE.md`). The load log line now ends "…, N slice direction(s)
@@ -507,7 +534,7 @@ their parameter indices differ. Two traps worth knowing before trusting an
 Writes `~/Documents/Resolume Arena/Preferences/ChaserStatus/Outliner-<pid>-<instance>.json`
 from `ProcessOpenGL` at most once a second and deletes it in the destructor,
 for the Sequence Editor's monitor. Dropdowns are reported as the labels
-Resolume shows. Fields: project, view, sequence, pattern, step, stepIndex, stepCount (0/0 when Sequence is `All Slices`), slices (the drawn set, i.e. the view), geometryFile. **No `envelope`** — Outliner plays none.
+Resolume shows. Fields: project, view, sequence, pattern, step, stepIndex, stepCount (0/0 when Sequence is `All Slices`), slices (the drawn set, i.e. the view), geometryFile, and `allHidden: 1` only while `All` is selected and every loaded slice is hidden (absent otherwise). **No `envelope`** — Outliner plays none.
 
 Rules (subfolder only, so Preferences' mtime moves at most once, on the
 first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic; locale-free numbers; never

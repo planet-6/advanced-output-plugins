@@ -535,14 +535,37 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 		RebuildSliceGeometryCache();
@@ -550,6 +573,33 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Obnašanje ostane isto (0 rezin -> klip gre skozi), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "Outliner: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the clip passes through" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "Outliner: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the clip passes through" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 
 		std::string msg = "Outliner: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -582,6 +632,8 @@ void OutlinerPlugin::ReloadScreensetupIfChanged()
 		// from "loaded fine, just empty."
 		allSlicesFromFile.clear();
 		RebuildSliceGeometryCache();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "Outliner: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -618,7 +670,8 @@ void OutlinerPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes ) )
+		const bool parsed = ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes );
+		if( !parsed )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
@@ -634,17 +687,29 @@ void OutlinerPlugin::ReloadSequenceFileIfChanged()
 		// key, a broken file or an "auto" entry all leave the slice on auto.
 		sliceDirections.clear();
 		std::vector< SliceDirection > parsedDirections;
-		ParseDirectionsFile( resolvedPath, parsedDirections );
+		const bool directionsParsed = ParseDirectionsFile( resolvedPath, parsedDirections );
 		for( const SliceDirection& d : parsedDirections )
 		{
 			if( d.outliner != OutlinerDirection::Auto )
 				sliceDirections.emplace( d.slice, d.outliner );
 		}
-		FFGLLog::LogToHost( ( "Outliner: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
-		                      std::to_string( cachedViews.size() ) + " view(s), " +
-		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s), " +
-		                      std::to_string( sliceDirections.size() ) + " slice direction(s) from " + resolvedPath )
-		                        .c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "loaded 0 sequence(s)" oz. "0 slice direction(s)").
+		// Obnašanje ostane isto: All Slices, vse smeri na auto.
+		if( parsed )
+			FFGLLog::LogToHost( ( "Outliner: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+			                      std::to_string( cachedViews.size() ) + " view(s), " +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s), " +
+			                      std::to_string( sliceDirections.size() ) + " slice direction(s) from " + resolvedPath )
+			                        .c_str() );
+		else
+			FFGLLog::LogToHost( ( "Outliner: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no sequences, views or hidden list, playing All Slices" )
+			                        .c_str() );
+		if( !directionsParsed )
+			FFGLLog::LogToHost( ( "Outliner: slice directions PARSE FAILED: " + resolvedPath +
+			                      " -- every slice on auto direction" )
+			                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
 		UpdateViewDropdownIfChanged();
 	}
@@ -1011,6 +1076,23 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const int totalSlots = static_cast< int >( visibleSlices.size() );
 
+	// "All", rezine so naložene, a so vse skrite ("Hide all"): nobena obroba,
+	// kot pri praznem Viewu. Prej je to šlo v shaderjev "nič naloženo"
+	// passthrough, torej je "skrij vse" pokazal cel klip. Spodaj se zato
+	// naloži isti stolpec z obrnjenim okvirjem kot za prazen View. Prehod v
+	// log enkrat.
+	const bool allSlicesHidden = !chosenView && totalSlots == 0 && !allSlicesFromFile.empty();
+	if( allSlicesHidden != allHiddenLogged )
+	{
+		allHiddenLogged = allSlicesHidden;
+		FFGLLog::LogToHost( allSlicesHidden
+		                        ? ( "Outliner: all " + std::to_string( allSlicesFromFile.size() ) +
+		                            " loaded slices are hidden in the editor; no outline is drawn" )
+		                              .c_str()
+		                        : "Outliner: slices visible again (no longer all hidden)" );
+	}
+	const bool drawNothing = totalSlots == 0 && ( chosenView || allSlicesHidden );
+
 	{
 		const std::string viewSummary = ( chosenView ? "'" + chosenView->name + "'" : std::string( "All" ) ) + " -> " +
 		                                std::to_string( totalSlots ) + " of " + std::to_string( allSlicesFromFile.size() ) + " slice(s)";
@@ -1068,6 +1150,10 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		status.Add( "stepIndex", chosen ? stepFloor : 0 );
 		status.Add( "stepCount", chosen ? effectiveStepCount : 0 );
 		status.Add( "slices", totalSlots );
+		// Samo ko velja: monitor tako loči "0 rezin, ker so vse skrite" od
+		// "0 rezin, nič naloženo".
+		if( allSlicesHidden )
+			status.Add( "allHidden", 1 );
 		status.Add( "geometryFile", lastGeometryPath );
 		status.Commit();
 	}
@@ -1281,8 +1367,9 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, totalSlots, 1, GL_RGBA, GL_FLOAT, rowFill.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
-	else if( chosenView )
+	else if( drawNothing )
 	{
+		// (Isto velja za "All" z vsemi rezinami skritimi, glej drawNothing.)
 		// A custom view that matches no slice (empty, or names that aren't in
 		// this screen setup) must draw NOTHING. With SliceCount 0 the shader
 		// deliberately passes the whole clip through -- the right failure mode
@@ -1311,7 +1398,7 @@ FFResult OutlinerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	FFGLTexCoords maxUV = GetMaxGLTexCoords( inputTexture );
 	shader.Set( "MaxUV", maxUV.s, maxUV.t );
 	shader.Set( "CanvasSizePx", static_cast< float >( currentViewport.width ), static_cast< float >( currentViewport.height ) );
-	shader.Set( "SliceCount", ( chosenView && totalSlots == 0 ) ? 1 : totalSlots );
+	shader.Set( "SliceCount", drawNothing ? 1 : totalSlots );
 
 	shader.Set( "WidthPx", widthPx );
 	shader.Set( "FillMode", fillMode == kModeFilled ? 1.0f : 0.0f );

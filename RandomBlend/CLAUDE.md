@@ -56,6 +56,11 @@ ChaserBlend/CLAUDE.md → "Why no Scaling".
   Random follows. tinyxml2 is two plain files. `shaders/random_blend.frag` is
   a verbatim copy of `../ChaserBlend/shaders/chaser_blend.frag`, with only the
   first two comment lines changed.
+- Logging follows the root `CLAUDE.md` → "Fallbacks are loud": `RandomBlend:
+  sequence file PARSE FAILED`, `RandomBlend: screensetup PARSE FAILED`, `RandomBlend: preset
+  '<name>' … not found in …` (re-checked once a second until it appears), and
+  `InitGL` logs the shader byte counts first (added 2026-12-13, as ChaserBlend
+  already did).
 
 ## Verified without Resolume (`scratchpad/phaseD4/`, fake HOME)
 

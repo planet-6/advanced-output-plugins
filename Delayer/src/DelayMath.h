@@ -188,4 +188,12 @@ private:
 	std::deque< int >   freeSlots;// used front to back
 	int                 capacity = 0;
 };
+
+// Zakasnitev v sekundah, ki jo NAJGLOBLJI korak (fraction 1) ta hip res
+// kaže: now minus čas zajema okvirja, ki ga izbere ista pot kot v
+// ProcessOpenGL (Frames: FrameAge, Seconds/Beats: AgeForTime), omejena na
+// najstarejši okvir v zgodovini. Manj od maxDelaySeconds, dokler zgodovina
+// še ni dovolj globoka (pravkar dodana, Auto Reset, VRAM budget). 0, ko je
+// v zgodovini en sam okvir ali nič. Za status monitorja ("effectiveDelay").
+double EffectiveDelaySeconds( const History& history, double nowSeconds, float delay, Unit unit, double maxDelaySeconds );
 }// namespace delay

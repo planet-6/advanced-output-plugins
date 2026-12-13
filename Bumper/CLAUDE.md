@@ -60,6 +60,33 @@ build 100% independent of the others.
   `InWindow`, `Hash`, `Split`, `Trim`, the mtime-gated reload, filter/sort/
   cap) is a **verbatim copy** of Chaser's — only the *position* (`Step`
   param vs. `stepHistory`) differs, not the membership rules.
+- **Every slice hidden ("Hide all") draws BLACK** (2026-12-13). Before, the
+  filter left zero slices, which fell into `SliceCount 0`, the shader's
+  deliberate "nothing loaded" passthrough, so hiding everything showed the
+  whole unmasked clip: the opposite of what was asked. Now, when the file has
+  slices but none is visible, the plugin uploads Random's **never-hit column**
+  (a 1 px quad at (-10,-10), opacity 0) with `SliceCount 1`, so every pixel
+  takes the "outside every slice" path (opacity 0). No shader change. Logged
+  once per transition (`Bumper: all N loaded slices are hidden in the editor;
+  the wall is drawn black` / `slices visible again`), and the status file
+  carries `allHidden: 1` while it holds. Zero slices loaded still passes the
+  clip through.
+- **Load problems are named in the log, not hidden in a count.** A readable
+  screensetup file that is not valid XML logs `Bumper: screensetup PARSE FAILED:
+  <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
+  preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
+  logs `Bumper: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  (from `MissingPresetInfo`, the optional last argument of the parser copy). A
+  sequence file that fails to parse logs `Bumper: sequence file PARSE FAILED: <file>`
+  instead of the old `loaded 0 sequence(s)`, which a valid empty file also
+  printed. The fallback behaviour itself is unchanged (0 slices = passthrough,
+  broken sequence file = as if empty); only the log tells the cases apart.
+  **Recovery, same as Chaser:** while a preset is missing, the plugin checks the
+  tried paths' mtimes at most once a second (`missingPresetPaths`,
+  `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
+  appears or changes, so saving the preset in Arena brings the slices back
+  without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
+  keeps a present-but-broken file from reparsing every second.
 
 ## 1024 slices (Phase C)
 
@@ -157,7 +184,7 @@ Sequence File mode) the sequence JSON.
 Writes `~/Documents/Resolume Arena/Preferences/ChaserStatus/Bumper-<pid>-<instance>.json`
 from `ProcessOpenGL` at most once a second and deletes it in the destructor,
 for the Sequence Editor's monitor. Dropdowns are reported as the labels
-Resolume shows. Fields: project, sequence, pattern, envelope, stepIndex (the transport's current step, wrapped), stepCount, slices, geometryFile. **No `step`** — there is no Step parameter.
+Resolume shows. Fields: project, sequence, pattern, envelope, stepIndex (the transport's current step, wrapped), stepCount, slices, geometryFile, and `allHidden: 1` only while every loaded slice is hidden (absent otherwise). **No `step`** — there is no Step parameter.
 
 Rules (subfolder only, so Preferences' mtime moves at most once, on the
 first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic; locale-free numbers; never

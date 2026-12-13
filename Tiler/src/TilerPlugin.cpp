@@ -419,14 +419,37 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 		geometryChanged           = geomEc || geomMTime != lastGeometryMTime;
 	}
 
-	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged ||
+	// Manjkajoč preset: največ enkrat na sekundo preveri, ali je medtem
+	// nastal (npr. shranjen v Areni), ker se kazalec sam morda ne spremeni.
+	bool presetAppeared = false;
+	if( !missingPresetPaths.empty() )
+	{
+		const auto now = std::chrono::steady_clock::now();
+		if( now >= nextMissingPresetCheck )
+		{
+			nextMissingPresetCheck = now + std::chrono::seconds( 1 );
+			for( size_t i = 0; i < missingPresetPaths.size() && i < missingPresetMTimes.size(); ++i )
+			{
+				std::error_code mtimeEc;
+				auto            mtime = std::filesystem::last_write_time( missingPresetPaths[ i ], mtimeEc );
+				if( mtimeEc )
+					mtime = std::filesystem::file_time_type::min();
+				if( mtime != missingPresetMTimes[ i ] )
+					presetAppeared = true;
+			}
+		}
+	}
+
+	const bool needsReparse = ( resolvedPath != lastResolvedXmlPath ) || geometryChanged || presetAppeared ||
 	                          ( fileReadable && ( !lastXmlReadable || currentMTime != lastXmlMTime ) );
 
 	if( fileReadable && needsReparse )
 	{
-		float       compWidth = 0.0f, compHeight = 0.0f;
-		std::string geometryPath;
-		if( !ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath ) )
+		float             compWidth = 0.0f, compHeight = 0.0f;
+		std::string       geometryPath;
+		MissingPresetInfo missingPreset;
+		const bool        parsed = ParseScreenSetupXml( resolvedPath, allSlicesFromFile, compWidth, compHeight, &geometryPath, &missingPreset );
+		if( !parsed )
 			allSlicesFromFile.clear();
 		lastXmlMTime = currentMTime;
 		RebuildSliceGeometryCache();
@@ -434,6 +457,33 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 		lastGeometryPath = geometryPath;
 		std::error_code geomEc;
 		lastGeometryMTime = std::filesystem::last_write_time( lastGeometryPath, geomEc );
+
+		// Razlog namesto dvoumnega števila: "loaded 0 slice(s)" je bil enak
+		// za veljavno prazno steno, pokvarjen XML in manjkajoč preset.
+		// Vedenje ostane isto (0 rezin), le v logu se loči.
+		if( !parsed )
+		{
+			FFGLLog::LogToHost( ( "Tiler: screensetup PARSE FAILED: " + geometryPath +
+			                      " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		else if( !missingPreset.presetName.empty() )
+		{
+			std::string dirs;
+			for( const std::string& tried : missingPreset.triedPaths )
+				dirs += ( dirs.empty() ? "" : ", " ) + tried;
+			FFGLLog::LogToHost( ( "Tiler: preset '" + missingPreset.presetName + "' (presetFile in " + resolvedPath +
+			                      ") not found in " + dirs + " -- 0 slices, the clip passes through unmasked" )
+			                        .c_str() );
+		}
+		missingPresetPaths = missingPreset.triedPaths;
+		missingPresetMTimes.clear();
+		for( const std::string& candidate : missingPresetPaths )
+		{
+			std::error_code mtimeEc;
+			auto            mtime = std::filesystem::last_write_time( candidate, mtimeEc );
+			missingPresetMTimes.push_back( mtimeEc ? std::filesystem::file_time_type::min() : mtime );
+		}
 
 		std::string msg = "Tiler: loaded " + std::to_string( allSlicesFromFile.size() ) + " slice(s) from " + geometryPath;
 		if( compWidth > 0.0f && compHeight > 0.0f )
@@ -466,6 +516,8 @@ void TilerPlugin::ReloadScreensetupIfChanged()
 		// from "loaded fine, just empty."
 		allSlicesFromFile.clear();
 		RebuildSliceGeometryCache();
+		missingPresetPaths.clear();
+		missingPresetMTimes.clear();
 		FFGLLog::LogToHost( ( "Tiler: screensetup file NOT readable: " + resolvedPath ).c_str() );
 	}
 
@@ -487,7 +539,8 @@ void TilerPlugin::ReloadSequenceFileIfChanged()
 
 	if( fileReadable && needsReparse )
 	{
-		if( !ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes ) )
+		const bool parsed = ParseSequenceFile( resolvedPath, cachedSequences, hiddenSliceNames, &cachedViews, &cachedEnvelopes );
+		if( !parsed )
 		{
 			cachedSequences.clear();
 			hiddenSliceNames.clear();
@@ -496,10 +549,17 @@ void TilerPlugin::ReloadSequenceFileIfChanged()
 		}
 		lastSequenceMTime = currentMTime;
 		RebuildStepSets();
-		FFGLLog::LogToHost( ( "Tiler: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
-		                      std::to_string( cachedViews.size() ) + " view(s), " +
-		                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
-		                        .c_str() );
+		// Neuspelo branje se v logu loči od veljavne prazne datoteke (prej
+		// oboje "loaded 0 ..."). Vedenje ostane isto kot pri prazni datoteki.
+		if( parsed )
+			FFGLLog::LogToHost( ( "Tiler: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
+			                      std::to_string( cachedViews.size() ) + " view(s), " +
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s) from " + resolvedPath )
+			                        .c_str() );
+		else
+			FFGLLog::LogToHost( ( "Tiler: sequence file PARSE FAILED: " + resolvedPath +
+			                      " -- no sequences, views or hidden list (same as an empty file)" )
+			                        .c_str() );
 		UpdateSequenceDropdownIfChanged();
 		UpdateViewDropdownIfChanged();
 	}

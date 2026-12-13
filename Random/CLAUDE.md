@@ -81,6 +81,30 @@ for `hiddenSlices`, `views` and `envelopes` from the same file.
   `random.frag` has no box row), and **no shader change**, so no
   remove/re-add for this one. `All` with zero slices loaded keeps the
   passthrough — that is still the right failure mode for "no screen setup".
+- **`All` with every slice hidden ("Hide all") draws BLACK too**
+  (2026-12-13). The empty-view guard above only covered custom views, so
+  `All` with every loaded slice in `hiddenSlices` still fell into the
+  passthrough and showed the whole clip. `drawNothing` now covers both: the
+  same never-hit column whenever the result is empty and either a custom view
+  is selected or slices are loaded. Logged once per transition (`Random: all N
+  loaded slices are hidden in the editor; nothing is drawn` / `slices visible
+  again`); the status file carries `allHidden: 1` while it holds.
+- **Load problems are named in the log, not hidden in a count.** A readable
+  screensetup file that is not valid XML logs `Random: screensetup PARSE FAILED:
+  <file> -- 0 slices, ...`; an `AdvancedOutput.xml` whose `presetFile` points at a
+  preset that is in neither `Presets/Advanced Output/` nor `Presets/screensetup/`
+  logs `Random: preset '<name>' (presetFile in <file>) not found in <both paths>`
+  (from `MissingPresetInfo`, the optional last argument of the parser copy). A
+  sequence file that fails to parse logs `Random: sequence file PARSE FAILED: <file>`
+  instead of the old `0 hidden slice(s), 0 view(s), ...` line, which a valid
+  empty file also printed. The fallback behaviour itself is unchanged (0 slices = passthrough,
+  broken sequence file = as if empty); only the log tells the cases apart.
+  **Recovery, same as Chaser:** while a preset is missing, the plugin checks the
+  tried paths' mtimes at most once a second (`missingPresetPaths`,
+  `missingPresetMTimes`, `nextMissingPresetCheck`) and reparses as soon as one
+  appears or changes, so saving the preset in Arena brings the slices back
+  without touching `AdvancedOutput.xml`. Comparing mtimes, not mere existence,
+  keeps a present-but-broken file from reparsing every second.
 - **Panel (Phase C):** `Project 0, View 1, Scaling 2, Max Slices 3,
   Mode 4, Next 5, Speed 6, Echoes 7, Sustain 8, Release 9, Envelope 10`.
   Mode/Next went between Max Slices and Speed (the reference product's
@@ -186,7 +210,7 @@ shader edit); same live mtime-reload for the screensetup XML.
 Writes `~/Documents/Resolume Arena/Preferences/ChaserStatus/Random-<pid>-<instance>.json`
 from `ProcessOpenGL` at most once a second and deletes it in the destructor,
 for the Sequence Editor's monitor. Dropdowns are reported as the labels
-Resolume shows. Fields: project, view, mode (`Auto`/`Manual`), envelope, slices, geometryFile, plus `stepIndex` = **running count of selections made** (it moves on every reshuffle or Next; there is no sequence step) and `selected` = size of the newest selection still fading (0 = wall dark). `selectionsMade` exists only for this.
+Resolume shows. Fields: project, view, mode (`Auto`/`Manual`), envelope, slices, geometryFile, plus `stepIndex` = **running count of selections made** (it moves on every reshuffle or Next; there is no sequence step) and `selected` = size of the newest selection still fading (0 = wall dark). `selectionsMade` exists only for this. `allHidden: 1` appears only while `All` is selected and every loaded slice is hidden (absent otherwise).
 
 Rules (subfolder only, so Preferences' mtime moves at most once, on the
 first mkdir, and the Project dropdown is not re-listed; ≤1 write/s; atomic; locale-free numbers; never

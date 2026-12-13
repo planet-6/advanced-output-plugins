@@ -1,7 +1,7 @@
 # Resolume Arena FFGL plugins (macOS)
 
-This repo hosts **fourteen independent FFGL plugins** for Resolume Arena —
-ten effects and four blend modes — each in
+This repo hosts **thirteen independent FFGL plugins** for Resolume Arena —
+nine effects and four blend modes — each in
 its own top-level folder as a fully standalone CMake project (own
 `project()` call, own `build/`, own `install_dev` target, own copy of any
 shared-shaped source it needs). Building or editing one plugin cannot affect
@@ -14,18 +14,25 @@ why.
 The repository is **`planet-6/advanced-output-plugins`** on GitHub (public;
 moved from the private `kuncgregor/resolume_plugin`). It tracks only the
 **eleven slice plugins and the Sequence Editor** — the things that read
-Advanced Output — plus the shared tooling. Three plugins described below are
+Advanced Output — plus the shared tooling. Two plugins described below are
 not in it, at the user's request:
 
-- **`SliceEdge/`** and **`MaskBlend/`** stay in this folder but are
-  **local only**: listed in `.gitignore`, never committed (SliceEdge's older
-  history is still in the git log). They still build exactly as before through
+- **`MaskBlend/`** stays in this folder but is **local only**: listed in
+  `.gitignore`, never committed. It still builds exactly as before through
   the repo-root `vendor/ffgl`, `cmake/` and `scripts/`.
 - **ColorGrade** moved out to **`~/Documents/Resolume_colorgrade`**, its own public
   repository `planet-6/colorgrade`, with its own copies of the FFGL SDK
   submodule, `cmake/Info.plist.in` and `scripts/install_dev.sh`. Its
   `CLAUDE.md` moved with it; references to `ColorGrade/…` in this file and in
   code comments now mean that repo.
+
+**SliceEdge was removed on 2026-12-13** as legacy and unmaintained, at the
+user's request. It was local only (untracked since 2026-12-02); its folder and
+the `SliceEdge.bundle` symlink from `Extra Effects` went to `~/.Trash`, and its
+older history is still in the git log (`git log -- SliceEdge`). Its good
+effects live on in `Outliner/`. Mentions of SliceEdge in code comments
+("ported from SliceEdge") are history, not a dependency. Its FFGL ID `SLED` is
+retired: don't reuse it, old compositions may still reference it.
 
 The old commit messages were rewritten on 2026-12-02 to drop the
 `Co-Authored-By: Claude` / `Claude-Session:` trailers before the repo went
@@ -39,8 +46,6 @@ and P6 Overlay packs) and the rules shared with the other Planet 6 apps
 specified in `PLUGINS.md`, shared vocabulary and parameter ownership in
 `P6-CONTRACT.md`.
 
-- **`SliceEdge/`** — colors/animates the alpha edge (border) of a clip
-  shaped into a slice. See `SliceEdge/CLAUDE.md`.
 - **`Chaser/`** — reads Resolume's Advanced Output slices from disk, one
   instance gates a whole wall's opacity per slice, per a step sequence you
   either build with Pattern presets or author visually in the companion
@@ -56,8 +61,8 @@ specified in `PLUGINS.md`, shared vocabulary and parameter ownership in
   outline *inside* each slice (with optional tapered lines running around
   each perimeter) instead of gating the slice's full opacity. The sequence
   gates the outline; Phase/Length/Count animate the line on top of it. Also
-  carries the good `SliceEdge` effects (Rotating Rays, Side To Side, Up &
-  Down, Chaser wave, Rainbow, Glow, 2nd Edge, Inner Color). See
+  carries the good effects of the removed `SliceEdge` (Rotating Rays, Side To
+  Side, Up & Down, Chaser wave, Rainbow, Glow, 2nd Edge, Inner Color). See
   `Outliner/CLAUDE.md`.
 - **`Tiler/`** — sibling of Chaser, same foundation, but fills each slice
   with a grid of animated pixel tiles (squares or circles; Rainbow / Minimal
@@ -88,7 +93,7 @@ specified in `PLUGINS.md`, shared vocabulary and parameter ownership in
   on the dry one (`Invert` optional). Reads nothing off disk. ID `P6MK`. See
   `MaskBlend/CLAUDE.md`.
 - **`ColorGrade/`** — the odd one out: **not** a sibling of Chaser and, like
-  SliceEdge and MaskBlend, reads nothing off disk except its own shaders. Lumetri's
+  MaskBlend, reads nothing off disk except its own shaders. Lumetri's
   Basic Correction as one live effect — saturation, vibrance,
   exposure/contrast/highlights/shadows/whites/blacks, gamma, R/G/B gain, mix,
   dither, bypass. Deliberately **no** white balance: Temperature/Tint and the
@@ -122,9 +127,8 @@ library was considered and rejected). Current copies, checked with `md5`:
 So a fix to the ScreenSetup or sequence parsing now goes into **eleven**
 folders. Diff against Chaser's copy before and after; a copy that has drifted
 is a bug waiting for the next fix to miss it. `Outliner/` and `Tiler/`
-additionally copy `ColorParam.h` and `SharedClock.{h,cpp}` out of `SliceEdge/`;
-nothing ever goes back into `SliceEdge/`, which the user has asked to leave
-alone.
+additionally carry `ColorParam.h` and `SharedClock.{h,cpp}`, originally copied
+out of the now removed `SliceEdge/`; those two copies are the only ones left.
 
 **Display names are "Planet 6 …"** (Chaser, Bumper, Random, Outline, Tiler,
 Sampler, Wiper, Delayer — the user's choice, to keep them apart from Hybrid
@@ -136,20 +140,18 @@ hard 16-char field, which is why Outliner shows as "Planet 6 Outline" (and
 any new name. Renaming is safe: `.avc` compositions reference a plugin by
 `uniqueTypeId` (the 4-char ID), never by name — so **never change an ID**, that
 is what would orphan every saved instance. IDs: `SLED`, `CHSR`, `BUMP`, `RAND`,
-`OTLN`, `TILR`, `CGRD` (the originals, unchanged) and `P6SM`, `P6WP`, `P6DL`,
+`OTLN`, `TILR`, `CGRD` (the originals, unchanged; `SLED` was SliceEdge's,
+retired with it) and `P6SM`, `P6WP`, `P6DL`,
 `P6CB`, `P6BB`, `P6RB`, `P6MK` (new; the `P6` prefix keeps clear of any ID the
 commercial product uses). Folder, bundle and class names stay as they are.
 
-**SliceEdge vs Outliner** — they look similar on screen and are genuinely
-different plugins. SliceEdge *discovers* the slice shape by ray-marching a
-clip's alpha channel (one instance per slice); Outliner *reads* the real
-`InputRect` corners out of the XML (one instance per wall). Knowing the
-corners is why Outliner's stroke and perimeter walk are exact closed-form
-arithmetic instead of a march plus an approximation.
-
-**Naming note**: `SliceEdge` has its own internal `Effect` submode literally
-named "Chaser" (an unrelated perimeter light-wave effect) — don't confuse it
-with the standalone `Chaser` plugin (or its `Bumper`/`Random` siblings).
+**SliceEdge vs Outliner (history)** — the removed SliceEdge *discovered* the
+slice shape by ray-marching a clip's alpha channel (one instance per slice);
+Outliner *reads* the real `InputRect` corners out of the XML (one instance per
+wall). Knowing the corners is why Outliner's stroke and perimeter walk are
+exact closed-form arithmetic instead of a march plus an approximation. The
+"Chaser" in Outliner's effect list is SliceEdge's perimeter light-wave effect,
+unrelated to the standalone `Chaser` plugin.
 
 ## What's actually shared between them
 
@@ -172,7 +174,7 @@ entries, all pinned to the same commit), while `Outliner/`, `Tiler/`,
 `Sampler/`, `Wiper/`, `Delayer/`, `ChaserBlend/`, `BumperBlend/` and
 `RandomBlend/` carry `vendor/tinyxml2/tinyxml2.{h,cpp}` as **two plain files**
 committed directly, with no `.gitmodules` entry at all (the `.cpp` is
-byte-identical to the submodules' checkout). `SliceEdge/`, `ColorGrade/` and
+byte-identical to the submodules' checkout). `ColorGrade/` and
 `MaskBlend/` read no XML and have no `vendor/`. Both ways work; the difference
 is only that the plain-file folders were built later and the copied pair is
 the same independence principle taken one step further. Don't "tidy" them into
@@ -186,9 +188,6 @@ configure *any* plugin, because `vendor/ffgl` is empty.
 ## Build all
 
 ```sh
-cmake -S SliceEdge -B SliceEdge/build
-cmake --build SliceEdge/build --target install_dev
-
 cmake -S Chaser -B Chaser/build
 cmake --build Chaser/build --target install_dev
 
@@ -233,15 +232,15 @@ cmake --build MaskBlend/build --target install_dev
 Tests: `Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`, and
 `~/Documents/Resolume_colorgrade/tools/run_tests.sh` for ColorGrade.
 
-### Builds are Release by default — except SliceEdge and ColorGrade
+### Builds are Release by default — except ColorGrade
 
 Until Phase D5 every plugin built at **-O0**: no `CMakeLists.txt` set
 `CMAKE_BUILD_TYPE`, and an empty build type on a single-config generator means
-no `-O` flag at all. Twelve of the fourteen `CMakeLists.txt` now default it to
+no `-O` flag at all. Twelve of the thirteen `CMakeLists.txt` now default it to
 `Release` (`-O3 -DNDEBUG`) when nothing was asked for; `-DCMAKE_BUILD_TYPE=Debug`
-still wins. **`SliceEdge/` and `ColorGrade/` were not given the default** and
-their `build/CMakeCache.txt` still has an empty build type, so they still build
-at -O0 unless told otherwise. Any CPU timing in an older note was measured on
+still wins. **`ColorGrade/` was not given the default** (nor was the since
+removed SliceEdge) and its `build/CMakeCache.txt` still has an empty build
+type, so it still builds at -O0 unless told otherwise. Any CPU timing in an older note was measured on
 an -O0 bundle. Details: `Chaser/CLAUDE.md` → "Builds are Release by default".
 
 ## `README.md` vs the `CLAUDE.md` files
@@ -249,7 +248,7 @@ an -O0 bundle. Details: `Chaser/CLAUDE.md` → "Builds are Release by default".
 There are now two kinds of documentation here and they are **not**
 interchangeable:
 
-- **`README.md`** (repo root) is for a person arriving cold: what the fourteen
+- **`README.md`** (repo root) is for a person arriving cold: what the
   plugins are, requirements, how to build, what each parameter does, how to
   install and drive the Sequence Editor. It states *what is true*, not how it
   was arrived at.
@@ -284,6 +283,23 @@ slices and the plugin looks broken. All eleven copies of
 it. Full
 detail in `Chaser/CLAUDE.md` → "AdvancedOutput.xml is not always the
 geometry".
+
+**Fallbacks are loud (2026-12-13).** Each fallback below keeps its documented
+behaviour (0 slices -> passthrough, no sequences -> All Slices, and so on) but
+now leaves its own log line, so it can't pass for a valid empty result:
+
+- a `presetFile` pointer whose preset is in neither folder (or is not valid
+  XML): `ParseScreenSetupXml` still returns true with no slices, and fills the
+  optional `MissingPresetInfo` (preset name + the paths tried). The plugin logs
+  `<Plugin>: preset '<name>' (presetFile in …) not found in <paths> -- 0
+  slices, …` and, while it is missing, checks those paths at most once a
+  second, so the wall comes back on its own when the preset appears;
+- an unparseable screen setup: `<Plugin>: screensetup PARSE FAILED: <path>`;
+- an unparseable `ChaserSequences.json`: `<Plugin>: sequence file PARSE
+  FAILED: <path>` instead of `loaded 0 sequence(s)` (Wiper also logs
+  `directions PARSE FAILED`);
+- `InitGL` logs the vert/frag byte counts before compiling, then `InitGL
+  FAILED -- …` on either failure path.
 
 ## Composition coordinates are top-left, OpenGL's `uv` is bottom-left
 
@@ -380,11 +396,10 @@ pattern, and `ColorGrade/tools/test_params.cpp` is the test that catches it.
 **The five original sibling plugins had the same bug, and it was visible after
 all** (fixed in all five, each with its own copy of `AddRangedParam`; every
 plugin built since — Sampler, Wiper, Delayer and the blends — used
-`AddRangedParam` from the start). **SliceEdge is the one exception**: its Edge
-Width, Offset, Effect Cycles and Speed still pair `SetParamInfo( …, Normalize(
-… ) )` with `SetParamRange`, because SliceEdge is left alone at the user's
-request. Its sliders are therefore subject to exactly this bug; fixing it is
-his call, not a tidy-up. The belief that
+`AddRangedParam` from the start). **SliceEdge was the one exception** and was
+removed on 2026-12-13 with the bug unfixed (its Edge Width, Offset, Effect
+Cycles and Speed paired `SetParamInfo( …, Normalize( … ) )` with
+`SetParamRange`). The belief that
 they were "not visibly broken because their defaults round-trip" only held for
 untouched sliders with a minimum of 0. The user's own saved compositions settled
 it without any experiment: Outliner stored `Echoes` as `1.18` (a normalised
@@ -410,8 +425,8 @@ so the host's slider never snaps, and rounds where the value is consumed.
 
 ## `Echoes` is a slider (`FF_TYPE_STANDARD`), not an integer, in all eight
 
-(Eight of fourteen: SliceEdge, ColorGrade, Sampler, Wiper, Delayer and
-MaskBlend have no `Echoes` parameter.)
+(Eight of thirteen: ColorGrade, Sampler, Wiper, Delayer and MaskBlend have
+no `Echoes` parameter.)
 
 Every plugin that has an `Echoes` param — Chaser, Bumper, Random, Outliner,
 Tiler, ChaserBlend, BumperBlend, RandomBlend — registers it as **`FF_TYPE_STANDARD`** with range **0–8**, holds it as
@@ -557,8 +572,7 @@ the dropdown lists — exactly what the render thread was walking. On
 `DelayerPlugin::RebuildStepSets()` (`pointer being freed was not allocated` on
 one, `vector::reserve` length_error on the other).
 
-Every slice plugin and slice blend (11; not SliceEdge, ColorGrade or
-MaskBlend) now has a `std::recursive_mutex stateMutex` taken at the top of
+Every slice plugin and slice blend (11; not ColorGrade or MaskBlend) now has a `std::recursive_mutex stateMutex` taken at the top of
 `ProcessOpenGL`, `SetFloatParameter` and `SetTextParameter`. **Recursive**
 because `UpdateProjectDropdownIfChanged()` calls `SetFloatParameter` from
 inside `ProcessOpenGL`. `GetFloatParameter` only reads scalars and takes no
@@ -575,8 +589,8 @@ eleven survived 11 000–28 000 switches. Delayer's render suite is unchanged
 
 ## Monitor status files
 
-Eleven plugins (every slice plugin and the three slice blends; not SliceEdge,
-ColorGrade or MaskBlend) write
+Eleven plugins (every slice plugin and the three slice blends; not ColorGrade
+or MaskBlend) write
 `~/Documents/Resolume Arena/Preferences/ChaserStatus/<plugin>-<pid>-<instance>.json`
 from `ProcessOpenGL` at most once a second, atomically, and delete it in the
 destructor; the editor reads them via `GET /api/status`. **Never write into
