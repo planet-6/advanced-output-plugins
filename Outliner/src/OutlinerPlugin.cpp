@@ -709,8 +709,10 @@ void OutlinerPlugin::ReloadSequenceFileIfChanged()
 		if( parsed )
 			FFGLLog::LogToHost( ( "Outliner: loaded " + std::to_string( cachedSequences.size() ) + " sequence(s), " +
 			                      std::to_string( cachedViews.size() ) + " view(s), " +
-			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s), " +
-			                      std::to_string( sliceDirections.size() ) + " slice direction(s) from " + resolvedPath )
+			                      std::to_string( cachedEnvelopes.size() ) + " envelope(s)" +
+			                      ( directionsParsed ? ", " + std::to_string( sliceDirections.size() ) + " slice direction(s)"
+			                                         : std::string() ) +
+			                      " from " + resolvedPath )
 			                        .c_str() );
 		else
 			FFGLLog::LogToHost( ( "Outliner: sequence file PARSE FAILED: " + resolvedPath +

@@ -375,7 +375,7 @@ the editor (on `All`; a custom view already had this guard), the visible list
 is empty, and `SliceCount 0` would trigger the shader's deliberate "nothing
 loaded" passthrough (the whole clip, or all-wet in a blend). Each plugin now
 uploads one never-hit column (a 1 px quad off the canvas, or an inside-out
-bounding box in Tiler/Sampler) with `SliceCount 1`, so every pixel takes the
+bounding box in Tiler/Sampler/Outliner) with `SliceCount 1`, so every pixel takes the
 ordinary "outside every slice" path: exactly what one hidden slice already
 does in that plugin (black or Show Original in Chaser, Bumper, Random,
 Outliner, Tiler, Sampler, Wiper; nothing shown in Delayer; dry in the blends).

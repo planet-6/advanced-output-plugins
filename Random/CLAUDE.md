@@ -88,7 +88,8 @@ for `hiddenSlices`, `views` and `envelopes` from the same file.
   same never-hit column whenever the result is empty and either a custom view
   is selected or slices are loaded. Logged once per transition (`Random: all N
   loaded slices are hidden in the editor; nothing is drawn` / `slices visible
-  again`); the status file carries `allHidden: 1` while it holds. Leaving the state logs `slices visible again` only when slices really became
+  again`); the status file carries `allHidden: 1` while it holds.
+  Leaving the state logs `slices visible again` only when slices really became
   visible; switching to a custom view logs `view '<name>' selected (left All
   with every slice hidden); N slice(s) in it`, and a screen setup that dropped
   to 0 slices logs `no slices loaded any more (were all hidden); the clip

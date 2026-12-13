@@ -128,7 +128,8 @@ sequence file (`{name, slices}`; `slices` = the slices *visible* in that view).
   every pixel takes the "outside every slice" path and Show Original still
   applies. Logged once per transition (`Outliner: all N loaded slices are hidden
   in the editor; no outline is drawn` / `slices visible again`); the status file
-  carries `allHidden: 1` while it holds. Zero slices loaded keeps the passthrough. Leaving the state logs `slices visible again` only when slices really became
+  carries `allHidden: 1` while it holds. Zero slices loaded keeps the passthrough.
+  Leaving the state logs `slices visible again` only when slices really became
   visible; switching to a custom view logs `view '<name>' selected (left All
   with every slice hidden); N slice(s) in it`, and a screen setup that dropped
   to 0 slices logs `no slices loaded any more (were all hidden); the clip

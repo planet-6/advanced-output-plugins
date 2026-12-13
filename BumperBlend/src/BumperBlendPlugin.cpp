@@ -940,7 +940,7 @@ FFResult BumperBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	}
 	else if( allSlicesHidden )
 	{
-		// (Vse rezine skrite, glej drawNothing/allSlicesHidden zgoraj.) En 1 px
+		// (Vse rezine skrite, glej allSlicesHidden zgoraj.) En 1 px
 		// stolpec daleč izven platna z opacity 0: noben piksel ga ne zadene,
 		// zato vsi dobijo dry, kot pri vsaki skriti rezini. Shader ostane
 		// nespremenjen.

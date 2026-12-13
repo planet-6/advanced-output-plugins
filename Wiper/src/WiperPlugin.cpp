@@ -400,7 +400,9 @@ void WiperPlugin::ReloadSequenceFileIfChanged()
 			                        .c_str() );
 		else
 			FFGLLog::LogToHost( ( "Wiper: sequence file PARSE FAILED: " + resolvedPath +
-			                      " -- no sequences, envelopes or hidden list, playing All Slices" )
+			                      " -- no sequences, envelopes or hidden list, playing All Slices" +
+			                      ( directionsParsed ? "; " + std::to_string( cachedDirections.size() ) + " direction(s) kept"
+			                                         : std::string() ) )
 			                        .c_str() );
 		if( !directionsParsed )
 			FFGLLog::LogToHost( ( "Wiper: directions PARSE FAILED: " + resolvedPath +
