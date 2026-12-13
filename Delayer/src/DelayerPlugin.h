@@ -9,6 +9,7 @@
 #include "DelayMath.h"
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // Planet 6 Delayer. Sibling of Chaser (see ../Chaser/CLAUDE.md for the shared
@@ -76,6 +77,8 @@ private:
 	ffglex::FFGLShader     captureShader;// input -> one history layer
 	ffglex::FFGLScreenQuad quad;
 	GLuint                 sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 	GLuint                 dummyArray       = 0;// bound to unused Ring units
 	GLuint                 captureFbo       = 0;
 	GLuint                 copyReadFbo      = 0;

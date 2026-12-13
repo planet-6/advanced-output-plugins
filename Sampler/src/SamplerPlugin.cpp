@@ -394,6 +394,7 @@ FFResult SamplerPlugin::InitGL( const FFGLViewportStruct* vp )
 	glActiveTexture( GL_TEXTURE0 );
 
 	FFGLLog::LogToHost( "Sampler: InitGL OK" );
+	sliceGrid.InitGL();
 	return CFFGLPlugin::InitGL( vp );
 }
 
@@ -528,6 +529,8 @@ FFResult SamplerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts01.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowBounds.data() );
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, rowVerts01.data(), rowVerts23.data(), rowBounds.data(), totalSlots,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glActiveTexture( GL_TEXTURE0 );
 	}
 	else if( drawNothing )
@@ -547,7 +550,15 @@ FFResult SamplerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, noBounds );
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, nothing, nothing, noBounds, 1,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glActiveTexture( GL_TEXTURE0 );
+	}
+	else
+	{
+		// Nic nalozeno (SliceCount 0, passthrough): prazna mreza.
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, nullptr, nullptr, nullptr, 0,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 	}
 
 	ScopedSamplerActivation activateSampler( 0 );
@@ -564,7 +575,9 @@ FFResult SamplerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	shader.Set( "ColorMode", colorMode );
 	shader.Set( "ShowOriginal", showOriginal ? 1.0f : 0.0f );
 
+	sliceGrid.Bind( shader.GetGLID() );
 	quad.Draw();
+	sliceGrid.Unbind();
 
 	// Hand the context back in its default state.
 	glActiveTexture( GL_TEXTURE1 );
@@ -576,6 +589,7 @@ FFResult SamplerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult SamplerPlugin::DeInitGL()
 {
+	sliceGrid.DeInitGL();
 	shader.FreeGLResources();
 	quad.Release();
 	if( sliceDataTexture != 0 )

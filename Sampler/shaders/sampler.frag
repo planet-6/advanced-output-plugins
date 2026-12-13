@@ -16,6 +16,26 @@ uniform vec2 MaxUV;
 uniform vec2 CanvasSizePx;
 uniform int SliceCount;
 uniform sampler2D SliceData;
+// Mreza kandidatov (src/SliceGrid.h): za vsako celico platna narascajoc seznam
+// stolpcev SliceData, ki piksel v tej celici sploh lahko zadenejo. Zanka spodaj
+// gre le cez ta seznam, z istim testom in v istem vrstnem redu kot prej cez
+// vse rezine, zato je prvi zadetek (in izhod) isti, cena pa ne raste vec s
+// stevilom rezin. Seznam je zgrajen na CPU le ob spremembi geometrije.
+uniform isampler2D SliceGridCells;// RG32I na celico: (zacetek v seznamu, stevilo)
+uniform isampler2D SliceGridList; // R32I: stolpci, 4096 na vrstico
+uniform float SliceGridScale;     // 1 / velikost celice (potenca 2, mnozenje je tocno)
+uniform ivec2 SliceGridSize;      // stevilo celic
+
+ivec2 SliceGridSpan( vec2 p )
+{
+	ivec2 cell = clamp( ivec2( floor( p * SliceGridScale ) ), ivec2( 0 ), SliceGridSize - 1 );
+	return texelFetch( SliceGridCells, cell, 0 ).xy;
+}
+
+int SliceGridAt( int j )
+{
+	return texelFetch( SliceGridList, ivec2( j & 4095, j >> 12 ), 0 ).x;
+}
 
 uniform int SampleMode;// 0 = Center, 1 = Average, 2 = Blend
 uniform int ColorMode; // 0 = Color, 1 = Luminance
@@ -126,8 +146,10 @@ void main()
 	// wins inside itself. ----
 	int  hit = -1;
 	vec2 v0 = vec2( 0.0 ), v1 = vec2( 0.0 ), v2 = vec2( 0.0 ), v3 = vec2( 0.0 );
-	for( int i = 0; i < SliceCount; ++i )
+	ivec2 gridSpan = SliceGridSpan( pixelPos );
+	for( int gk = 0; gk < gridSpan.y; ++gk )
 	{
+		int i = SliceGridAt( gridSpan.x + gk );
 		vec4 bb = texelFetch( SliceData, ivec2( i, 2 ), 0 );
 		if( pixelPos.x < bb.x || pixelPos.x > bb.z || pixelPos.y < bb.y || pixelPos.y > bb.w )
 			continue;

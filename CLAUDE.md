@@ -122,6 +122,7 @@ library was considered and rejected). Current copies, checked with `md5`:
 | `ScreenSetupParser.h` | 11; 9 identical, Bumper's and Random's differ only in two comment lines naming their own plugin | same eleven |
 | `StatusWriter.h` | 11, byte-identical, header-only | same eleven (MaskBlend writes no status) |
 | `DirectionsParser.{h,cpp}` | 2, byte-identical | Wiper, Outliner |
+| `SliceGrid.h` | 11, byte-identical, header-only | same eleven; plus the identical `SliceGridCells`/`SliceGridSpan`/`SliceGridAt` block in each of their `.frag` files |
 | `InvBilinear()` (GLSL) | 6 | `tiler.frag` (original), `sampler.frag`, `wiper.frag`, `chaser.frag`, `bumper.frag`, `random.frag` |
 
 So a fix to the ScreenSetup or sequence parsing now goes into **eleven**
@@ -231,6 +232,39 @@ cmake --build MaskBlend/build --target install_dev
 
 Tests: `Wiper/tools/run_tests.sh`, `Delayer/tools/run_tests.sh`, and
 `~/Documents/Resolume_colorgrade/tools/run_tests.sh` for ColorGrade.
+
+### Speed: the slice candidate grid and the offscreen bench (2026-12-13)
+
+Every slice shader finds a pixel's slice with a first-match loop. Until
+2026-12-13 that loop ran over **every** slice for **every** pixel, so the cost
+was pixels x slices: on a 4K output with 200 slices the eleven plugins took
+9 to 17 ms of GPU per frame (Chaser on a 7680x2160 wall with 400 slices: 64 ms).
+`src/SliceGrid.h` (one byte-identical copy per slice plugin) now splits the
+canvas into power-of-two cells, only when the geometry or the canvas size
+changes, and stores for each cell the ascending list of SliceData columns that
+can hit a pixel there. The shader walks only that list with the same test on
+the same data in the same order, so the first hit, and therefore every output
+pixel, is identical; at 4K it is 0.8 to 1.4 ms (wide wall: 1.5 ms). Why no slice can be left out
+(bounding-box shaders vs. point-in-quad-only shaders, why degenerate quads go
+into every cell) is written at the top of `SliceGrid.h`. Rules that follow:
+
+- `Update()` must get exactly the columns uploaded to SliceData and the same
+  count the shader gets as `SliceCount` (also the one never-hit column of
+  hide-all, and 0 when nothing is loaded), or a cell list can point at stale
+  columns.
+- Outliner, Tiler and Sampler use `Reject::BoundingBox` (their loop rejects by
+  the bounds row first); the others `Reject::QuadOnly`. A plugin that adds or
+  drops that bounds check must switch mode with it.
+- Texture units 14 and 15 belong to the grid in every slice plugin.
+
+`tools/bench_slices/` is the offscreen bench for all of them: `bench.sh
+<Plugin>` links the plugin's sources into a CGL context, writes a synthetic
+~200-slice wall (not vertically symmetric) into a fake `HOME`, freezes
+`steady_clock` at 1/60 s per frame and prints GPU ms, CPU ms and memory at
+1080p and 4K. `diff_vs.sh <Plugin> <other repo copy>` compares the output
+pixel for pixel (RGBA8 and RGBA32F, nine parameter scenarios, edge-case and
+hide-all walls). Run it against a `git archive HEAD` export after any change to
+a shader or to the upload code.
 
 ### Builds are Release by default — except ColorGrade
 

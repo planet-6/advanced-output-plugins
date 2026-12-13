@@ -11,6 +11,7 @@
 #include "DirectionsParser.h"
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // Draws an outline INSIDE every Advanced Output slice, optionally with
@@ -75,6 +76,8 @@ private:
 	// fragment-uniform-component limit and silently refused to link. See
 	// shaders/outliner.frag for the 4-row layout.
 	GLuint sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 	// Columns the SliceData texture actually has: kMaxSlices (1024), unless the
 	// driver's GL_MAX_TEXTURE_SIZE is smaller -- set in InitGL.
 	size_t sliceCapacity = 1024;

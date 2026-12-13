@@ -8,6 +8,7 @@
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // The BLEND-MODE version of Chaser: an FF_MIXER with two inputs that Resolume
@@ -71,6 +72,8 @@ private:
 	// fragment-uniform-component limit and silently refused to link. See
 	// shaders/chaser_blend.frag for the layout.
 	GLuint sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 
 	// -- The complete parameter set, in panel order --
 	// Index 0, hidden by Arena (it never shows a mixer's first parameter)

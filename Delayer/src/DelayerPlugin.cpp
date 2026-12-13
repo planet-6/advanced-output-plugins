@@ -549,6 +549,7 @@ FFResult DelayerPlugin::InitGL( const FFGLViewportStruct* vp )
 	char buf[ 128 ];
 	std::snprintf( buf, sizeof( buf ), "Delayer: InitGL OK -- GL_MAX_ARRAY_TEXTURE_LAYERS %d", maxArrayLayers );
 	FFGLLog::LogToHost( buf );
+	sliceGrid.InitGL();
 	return CFFGLPlugin::InitGL( vp );
 }
 
@@ -1014,6 +1015,8 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts01.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, rowVerts01.data(), rowVerts23.data(), nullptr, totalSlots,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowShow.data() );
 	}
 	else if( allSlicesHidden )
@@ -1028,7 +1031,15 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, offCanvas01, offCanvas23, nullptr, 1,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
+	}
+	else
+	{
+		// Nic nalozeno (SliceCount 0, passthrough): prazna mreza.
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, nullptr, nullptr, nullptr, 0,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 	}
 	for( int c = 0; c < delay::kMaxChunks; ++c )
 	{
@@ -1071,7 +1082,9 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		FFGLLog::LogToHost( buf );
 	}
 
+	sliceGrid.Bind( shader.GetGLID() );
 	quad.Draw();
+	sliceGrid.Unbind();
 
 	for( int c = delay::kMaxChunks - 1; c >= 0; --c )
 	{
@@ -1087,6 +1100,7 @@ FFResult DelayerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult DelayerPlugin::DeInitGL()
 {
+	sliceGrid.DeInitGL();
 	FreeStorage();
 	shader.FreeGLResources();
 	captureShader.FreeGLResources();

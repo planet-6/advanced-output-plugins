@@ -10,6 +10,7 @@
 #include "DirectionsParser.h"
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 #include "WipeMath.h"
 
@@ -60,6 +61,8 @@ private:
 	ffglex::FFGLShader   shader;
 	ffglex::FFGLScreenQuad quad;
 	GLuint               sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 
 	// -- Parameter state, in panel order --
 	int         projectIndex = 0;

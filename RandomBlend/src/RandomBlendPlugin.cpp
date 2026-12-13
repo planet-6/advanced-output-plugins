@@ -663,6 +663,7 @@ FFResult RandomBlendPlugin::InitGL( const FFGLViewportStruct* vp )
 	glActiveTexture( GL_TEXTURE0 );
 
 	FFGLLog::LogToHost( "RandomBlend: InitGL OK" );
+	sliceGrid.InitGL();
 	return CFFGLPlugin::InitGL( vp );
 }
 
@@ -897,6 +898,8 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts01.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, rowVerts01.data(), rowVerts23.data(), nullptr, totalSlots,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowOpacity.data() );
 		glActiveTexture( GL_TEXTURE0 );
 	}
@@ -920,8 +923,16 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, offCanvas01, offCanvas23, nullptr, 1,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glActiveTexture( GL_TEXTURE0 );
+	}
+	else
+	{
+		// Nic nalozeno (SliceCount 0, passthrough): prazna mreza.
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, nullptr, nullptr, nullptr, 0,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 	}
 
 	const float strength = BlendStrength( opacity );
@@ -970,7 +981,9 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			FFGLLog::LogToHost( buf );
 		}
 
+		sliceGrid.Bind( shader.GetGLID() );
 		quad.Draw();
+		sliceGrid.Unbind();
 	}
 
 	// Hand the context back in its default state: unit 2 unbound, unit 0 active.
@@ -983,6 +996,7 @@ FFResult RandomBlendPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult RandomBlendPlugin::DeInitGL()
 {
+	sliceGrid.DeInitGL();
 	shader.FreeGLResources();
 	quad.Release();
 	if( sliceDataTexture != 0 )

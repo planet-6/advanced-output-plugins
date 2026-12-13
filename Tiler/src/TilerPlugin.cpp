@@ -783,6 +783,7 @@ FFResult TilerPlugin::InitGL( const FFGLViewportStruct* vp )
 	glActiveTexture( GL_TEXTURE0 );// hand the context back in its default state
 
 	FFGLLog::LogToHost( "Tiler: InitGL OK" );
+	sliceGrid.InitGL();
 	return CFFGLPlugin::InitGL( vp );
 }
 
@@ -1267,6 +1268,8 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowAnim.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, totalSlots, 1, GL_RGBA, GL_FLOAT, rowBounds.data() );
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, rowVerts01.data(), rowVerts23.data(), rowBounds.data(), totalSlots,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glActiveTexture( GL_TEXTURE0 );
 	}
 	else if( drawNothing )
@@ -1288,7 +1291,15 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, nothing );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, 1, 1, GL_RGBA, GL_FLOAT, noBounds );
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, nothing, nothing, noBounds, 1,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glActiveTexture( GL_TEXTURE0 );
+	}
+	else
+	{
+		// Nic nalozeno (SliceCount 0, passthrough): prazna mreza.
+		sliceGrid.Update( SliceGrid::Reject::BoundingBox, nullptr, nullptr, nullptr, 0,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 	}
 
 	ScopedSamplerActivation activateSampler( 0 );
@@ -1367,7 +1378,9 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		FFGLLog::LogToHost( buf );
 	}
 
+	sliceGrid.Bind( shader.GetGLID() );
 	quad.Draw();
+	sliceGrid.Unbind();
 
 	// Leave the context as we found it: the slice-data texture is still bound
 	// on unit 1 at this point, and the SDK expects the default state back.
@@ -1380,6 +1393,7 @@ FFResult TilerPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult TilerPlugin::DeInitGL()
 {
+	sliceGrid.DeInitGL();
 	shader.FreeGLResources();
 	quad.Release();
 	if( sliceDataTexture != 0 )

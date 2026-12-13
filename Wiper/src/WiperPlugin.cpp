@@ -600,6 +600,7 @@ FFResult WiperPlugin::InitGL( const FFGLViewportStruct* vp )
 	glActiveTexture( GL_TEXTURE0 );
 
 	FFGLLog::LogToHost( "Wiper: InitGL OK" );
+	sliceGrid.InitGL();
 	return CFFGLPlugin::InitGL( vp );
 }
 
@@ -785,6 +786,8 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts01.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, totalSlots, 1, GL_RGBA, GL_FLOAT, rowVerts23.data() );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, rowVerts01.data(), rowVerts23.data(), nullptr, totalSlots,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, totalSlots, 1, GL_RGBA, GL_FLOAT, rowEdges.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, totalSlots, 1, GL_RGBA, GL_FLOAT, rowReverse.data() );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, totalSlots, 1, GL_RGBA, GL_FLOAT, rowDir.data() );
@@ -804,10 +807,18 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		glBindTexture( GL_TEXTURE_2D, sliceDataTexture );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_FLOAT, offCanvas01 );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 1, 1, 1, GL_RGBA, GL_FLOAT, offCanvas23 );
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, offCanvas01, offCanvas23, nullptr, 1,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 2, 1, 1, GL_RGBA, GL_FLOAT, noWipes );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 3, 1, 1, GL_RGBA, GL_FLOAT, zeros );
 		glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 4, 1, 1, GL_RGBA, GL_FLOAT, zeros );
 		glActiveTexture( GL_TEXTURE0 );
+	}
+	else
+	{
+		// Nic nalozeno (SliceCount 0, passthrough): prazna mreza.
+		sliceGrid.Update( SliceGrid::Reject::QuadOnly, nullptr, nullptr, nullptr, 0,
+		                  static_cast< int >( currentViewport.width ), static_cast< int >( currentViewport.height ) );
 	}
 
 	ScopedSamplerActivation activateSampler( 0 );
@@ -840,7 +851,9 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		FFGLLog::LogToHost( buf );
 	}
 
+	sliceGrid.Bind( shader.GetGLID() );
 	quad.Draw();
+	sliceGrid.Unbind();
 
 	glActiveTexture( GL_TEXTURE1 );
 	glBindTexture( GL_TEXTURE_2D, 0 );
@@ -851,6 +864,7 @@ FFResult WiperPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 FFResult WiperPlugin::DeInitGL()
 {
+	sliceGrid.DeInitGL();
 	shader.FreeGLResources();
 	quad.Release();
 	if( sliceDataTexture != 0 )

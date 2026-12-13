@@ -10,6 +10,7 @@
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // The BLEND-MODE version of Bumper: an FF_MIXER with two inputs that Resolume
@@ -80,6 +81,8 @@ private:
 	// than uniform arrays, which exceeded the hardware's 4096
 	// fragment-uniform-component limit -- see ../Chaser/src/ChaserPlugin.h.
 	GLuint sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 
 	// -- The complete visible parameter set, in panel order --
 	// Which editor project this instance reads. 0 = "Active (editor)",

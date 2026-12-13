@@ -8,6 +8,7 @@
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // Reads Resolume's Advanced Output ScreenSetup XML directly from disk (the
@@ -68,6 +69,8 @@ private:
 	// fragment-uniform-component limit and silently refused to link. See
 	// shaders/chaser.frag for the layout.
 	GLuint sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 
 	// -- The complete visible parameter set, in panel order --
 	// Which editor project this instance reads. 0 = "Active (editor)", i.e.

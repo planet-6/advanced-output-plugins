@@ -7,6 +7,7 @@
 #include <vector>
 #include "ScreenSetupParser.h"
 #include "SequenceFileParser.h"
+#include "SliceGrid.h"
 #include "StatusWriter.h"
 
 // Fills every Advanced Output slice with a colour sampled from the input video
@@ -53,6 +54,8 @@ private:
 	// exceeded the hardware's 4096 fragment-uniform-component limit and
 	// silently refused to link (see ../Chaser/CLAUDE.md).
 	GLuint sliceDataTexture = 0;
+	// Mreza kandidatov za iskanje rezine v shaderju (glej SliceGrid.h).
+	SliceGrid sliceGrid;
 
 	// -- The complete visible parameter set, in panel order --
 	// Which editor project this instance reads. 0 = "Active (editor)". The
