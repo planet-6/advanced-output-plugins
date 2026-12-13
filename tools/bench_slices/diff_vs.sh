@@ -3,7 +3,9 @@
 # izvoz HEAD: git archive HEAD | tar -x -C /tmp/head), bit za bitom: 1080p in
 # 4K, RGBA8 in RGBA32F, privzeti parametri + 8 psevdonakljucnih scenarijev, na
 # stenah: obicajna (~200 rezin), robni primeri, rezina skrcena v tocko, vse
-# skrite. Primerja hash vsake slike (nic ne gre na disk); konca z nenicelno
+# skrite; na obicajni steni se v sedmih stanjih GL gostitelja (--host: blend,
+# delni viewport/scissor, mask ...), kjer vticnik ne sme spremeniti nicesar
+# izven svojega izrisa. Primerja hash vsake slike (nic ne gre na disk); konca z nenicelno
 # kodo, ce se kateri razlikuje. Razliko v posameznem primeru potem razisci z
 # --dump DIR in --compare (samo za ta primer: 4K float je 133 MB na sliko).
 #   tools/bench_slices/diff_vs.sh Chaser /tmp/head
@@ -17,13 +19,21 @@ OUT="$SCRATCH/diff_$PLUGIN"
 mkdir -p "$OUT"
 : > "$OUT/other.txt"
 : > "$OUT/this.txt"
+HOSTS=prefill,blend,viewport,viewportcorner,scissor,scissorfull,mask
 for mode in "" "--float"; do
 	for wall in "" "--edge" "--edgepoint" "--hideall"; do
-		"$HERE/bench.sh" "$PLUGIN" --root "$OTHER" --frames 10 --hash $mode $wall 1920x1080 3840x2160 | grep '^HASH' >> "$OUT/other.txt"
-		"$HERE/bench.sh" "$PLUGIN" --frames 10 --hash $mode $wall 1920x1080 3840x2160 | grep '^HASH' >> "$OUT/this.txt"
+		"$HERE/bench.sh" "$PLUGIN" --root "$OTHER" --frames 10 --hash $mode $wall 1920x1080 3840x2160 | grep -E '^(HASH|FAIL)' >> "$OUT/other.txt"
+		"$HERE/bench.sh" "$PLUGIN" --frames 10 --hash $mode $wall 1920x1080 3840x2160 | grep -E '^(HASH|FAIL)' >> "$OUT/this.txt"
 	done
+	"$HERE/bench.sh" "$PLUGIN" --root "$OTHER" --frames 10 --hash $mode --host "$HOSTS" 1920x1080 3840x2160 | grep -E '^(HASH|FAIL)' >> "$OUT/other.txt"
+	"$HERE/bench.sh" "$PLUGIN" --frames 10 --hash $mode --host "$HOSTS" 1920x1080 3840x2160 | grep -E '^(HASH|FAIL)' >> "$OUT/this.txt"
 done
-N=$(wc -l < "$OUT/this.txt" | tr -d ' ')
+N=$(grep -c '^HASH' "$OUT/this.txt" | tr -d ' ')
+if grep -q '^FAIL' "$OUT/other.txt" "$OUT/this.txt"; then
+	echo "$PLUGIN: bench FAIL lines (other, this):"
+	grep -H '^FAIL' "$OUT/other.txt" "$OUT/this.txt"
+	exit 1
+fi
 if diff "$OUT/other.txt" "$OUT/this.txt" > "$OUT/diff.txt"; then
 	echo "$PLUGIN: $N images, all bit-identical"
 else

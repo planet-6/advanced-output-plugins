@@ -263,8 +263,25 @@ into every cell) is written at the top of `SliceGrid.h`. Rules that follow:
 `steady_clock` at 1/60 s per frame and prints GPU ms, CPU ms and memory at
 1080p and 4K. `diff_vs.sh <Plugin> <other repo copy>` compares the output
 pixel for pixel (RGBA8 and RGBA32F, nine parameter scenarios, edge-case and
-hide-all walls). Run it against a `git archive HEAD` export after any change to
-a shader or to the upload code.
+hide-all walls, and the normal wall again under seven host GL states via
+`--host`: blend on, offset or smaller viewport, partial or full scissor,
+colour mask without alpha, pre-filled target; the bench also fails if
+`ProcessOpenGL` leaves the host's clear colour, viewport, blend, scissor, mask
+or texture bindings changed). Run it against a `git archive HEAD` export after
+any change to a shader or to the upload code (`git archive` leaves out the
+tinyxml2 submodules: symlink `*/vendor/tinyxml2` from the repo into the export).
+
+**Rejected: clearing the host FBO before the output draw (2026-12-13).** The
+tile-GPU idea (a full-attachment `glClear`, guarded to be lossless, so the
+driver skips loading the old target) was implemented in all plugins and
+measured with the clear toggled per frame inside one bench process (Chaser,
+Wiper, MaskBlend; RGBA8 and RGBA32F). Without a `GL_TIME_ELAPSED` query,
+wall time at 1080p and 4K did not move (under 0.01 ms). With the query, GPU
+ms dropped ~0.14 ms at 4K while wall time rose ~0.22 ms, so the bench's GPU
+column alone can show a win that is not one. Separate `bench.sh` processes
+also drift between two machine states (CPU ~0.04 or ~0.08 ms per frame), so
+small A/B differences need alternation inside one process. Output was
+bit-identical; it was dropped for zero gain.
 
 ### Builds are Release by default — except ColorGrade
 

@@ -19,10 +19,16 @@
 //    disk; enak hash = bit za bitom enak izhod. --dump DIR namesto tega zapise
 //    surove slike (4K float je 133 MB na sliko, zato le za posamezen primer),
 //    --compare A B primerja dve taki mapi in izpise najvecjo absolutno razliko.
+//  * --host M1,M2,... ponovi vse se v drugacnem stanju GL gostitelja (blend,
+//    viewport, viewportcorner, scissor, scissorfull, mask; glej HostMode
+//    spodaj): cilj je pred vsako slicico pobarvan z znano barvo, zato bi
+//    vsak clear ali izris izven viewporta (ali mimo blenda) spremenil hash. Po
+//    vsakem klicu ProcessOpenGL bench preveri, da je stanje gostitelja
+//    (barva za clear, viewport, blend, scissor, mask, vezave) ostalo enako.
 //
 // Uporaba (prek bench.sh):
 //   bench_slices [--slices N] [--frames N] [--dump DIR | --hash] [--float] [--edge]
-//                [--edgepoint] [--hideall] [--scenarios N] [WxH ...]
+//                [--edgepoint] [--hideall] [--scenarios N] [--host M,...] [WxH ...]
 //   bench_slices --compare DIR_A DIR_B
 #include PLUGIN_HEADER
 
@@ -412,6 +418,55 @@ void ApplyScenario( PLUGIN_CLASS& p, int s )
 	}
 }
 
+// Stanje GL gostitelja med klicem ProcessOpenGL. None = privzeto (blend in
+// scissor izklopljena, viewport cel cilj). Pri Blend, Viewport in
+// ViewportCorner bi clear celega cilja pred izrisom spremenil izhod (preverjeno
+// s prisilnim clearom); Scissor in Mask glClear uposteva enako kot izris.
+enum class HostMode
+{
+	None,
+	Prefill,       // le znana barva v cilju pred vsako slicico
+	Blend,         // blend ON, premultiplied "over": izhod bere cilj
+	Viewport,      // viewport 3/4 cilja, zamaknjen za 1/8
+	ViewportCorner,// viewport 3/4 cilja od (0,0): razlikuje le velikost
+	Scissor,       // scissor 3/4 cilja
+	ScissorFull,   // scissor vklopljen, a pokrije cel cilj
+	Mask           // color mask brez alfe
+};
+
+const char* HostModeName( HostMode m )
+{
+	switch( m )
+	{
+	case HostMode::None: return "";
+	case HostMode::Prefill: return "_hprefill";
+	case HostMode::Blend: return "_hblend";
+	case HostMode::Viewport: return "_hviewport";
+	case HostMode::ViewportCorner: return "_hviewportcorner";
+	case HostMode::Scissor: return "_hscissor";
+	case HostMode::ScissorFull: return "_hscissorfull";
+	case HostMode::Mask: return "_hmask";
+	}
+	return "";
+}
+
+bool ParseHostMode( const std::string& name, HostMode* out )
+{
+	for( HostMode m : { HostMode::Prefill, HostMode::Blend, HostMode::Viewport, HostMode::ViewportCorner, HostMode::Scissor,
+	                    HostMode::ScissorFull, HostMode::Mask } )
+		if( name == HostModeName( m ) + 2 )
+		{
+			*out = m;
+			return true;
+		}
+	return false;
+}
+
+// Barva, s katero bench pred vsako slicico (v nacinih --host) pobarva cilj,
+// in gostiteljeva barva za clear, ki jo mora vticnik pustiti nespremenjeno.
+const float kPrefill[ 4 ]    = { 0.25f, 0.5f, 0.75f, 1.0f };
+const float kHostClear[ 4 ] = { 0.125f, 0.375f, 0.625f, 0.5f };
+
 struct Frame
 {
 	PLUGIN_CLASS&    plugin;
@@ -420,6 +475,81 @@ struct Frame
 	int              frame       = 0;
 	FFGLTextureStruct in[ 2 ];
 	FFGLTextureStruct* list[ 2 ];
+	int              W = 0, H = 0;
+	HostMode         host = HostMode::None;
+
+	// Privzeto stanje (kot ga pusti bench), pred in po vsaki slicici.
+	void DefaultState()
+	{
+		glDisable( GL_BLEND );
+		glBlendFunc( GL_ONE, GL_ZERO );
+		glDisable( GL_SCISSOR_TEST );
+		glScissor( 0, 0, W, H );
+		glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+		glViewport( 0, 0, W, H );
+		glClearColor( kHostClear[ 0 ], kHostClear[ 1 ], kHostClear[ 2 ], kHostClear[ 3 ] );
+	}
+
+	void ApplyHost( GLuint fbo )
+	{
+		if( host == HostMode::None )
+			return;
+		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
+		glClearColor( kPrefill[ 0 ], kPrefill[ 1 ], kPrefill[ 2 ], kPrefill[ 3 ] );
+		glClear( GL_COLOR_BUFFER_BIT );
+		glClearColor( kHostClear[ 0 ], kHostClear[ 1 ], kHostClear[ 2 ], kHostClear[ 3 ] );
+		switch( host )
+		{
+		case HostMode::Blend:
+			glEnable( GL_BLEND );
+			glBlendFunc( GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
+			break;
+		case HostMode::Viewport: glViewport( W / 8, H / 8, W * 3 / 4, H * 3 / 4 ); break;
+		case HostMode::ViewportCorner: glViewport( 0, 0, W * 3 / 4, H * 3 / 4 ); break;
+		case HostMode::Scissor:
+			glEnable( GL_SCISSOR_TEST );
+			glScissor( W / 8, H / 8, W * 3 / 4, H * 3 / 4 );
+			break;
+		case HostMode::ScissorFull:
+			glEnable( GL_SCISSOR_TEST );
+			glScissor( 0, 0, W, H );
+			break;
+		case HostMode::Mask: glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE ); break;
+		default: break;
+		}
+	}
+
+	// Po ProcessOpenGL mora biti stanje gostitelja tako, kot ga je nastavil.
+	void CheckHost()
+	{
+		GLfloat cc[ 4 ];
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, cc );
+		GLint vp[ 4 ], sc[ 4 ], tex = -1, unit = -1, rb = -1;
+		glGetIntegerv( GL_VIEWPORT, vp );
+		glGetIntegerv( GL_SCISSOR_BOX, sc );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &unit );
+		glGetIntegerv( GL_TEXTURE_BINDING_2D, &tex );
+		glGetIntegerv( GL_RENDERBUFFER_BINDING, &rb );
+		GLboolean mask[ 4 ];
+		glGetBooleanv( GL_COLOR_WRITEMASK, mask );
+		const bool blendWant   = host == HostMode::Blend;
+		const bool scissorWant = host == HostMode::Scissor || host == HostMode::ScissorFull;
+		const bool maskWant    = host != HostMode::Mask;
+		bool       vpOk        = vp[ 0 ] == 0 && vp[ 1 ] == 0 && vp[ 2 ] == W && vp[ 3 ] == H;
+		if( host == HostMode::Viewport )
+			vpOk = vp[ 0 ] == W / 8 && vp[ 1 ] == H / 8 && vp[ 2 ] == W * 3 / 4 && vp[ 3 ] == H * 3 / 4;
+		else if( host == HostMode::ViewportCorner )
+			vpOk = vp[ 0 ] == 0 && vp[ 1 ] == 0 && vp[ 2 ] == W * 3 / 4 && vp[ 3 ] == H * 3 / 4;
+		if( std::memcmp( cc, kHostClear, sizeof( cc ) ) != 0 || !vpOk || ( glIsEnabled( GL_BLEND ) != 0 ) != blendWant ||
+		    ( glIsEnabled( GL_SCISSOR_TEST ) != 0 ) != scissorWant || ( mask[ 3 ] != 0 ) != maskWant || !mask[ 0 ] ||
+		    unit != GL_TEXTURE0 || tex != 0 || rb != 0 )
+		{
+			if( !hostStateFailed )
+				Fail( std::string( "host GL state changed by ProcessOpenGL" ) + HostModeName( host ) );
+			hostStateFailed = true;
+		}
+	}
+	bool hostStateFailed = false;
 
 	FFResult Run( GLuint fbo )
 	{
@@ -438,8 +568,13 @@ struct Frame
 					plugin.SetFloatParameter( i, ( frame == 3 || frame == 7 ) ? 1.0f : 0.0f );
 		++frame;
 		ProcessOpenGLStruct gl = { 2, list, fbo };
+		DefaultState();
+		ApplyHost( fbo );
 		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
-		return plugin.ProcessOpenGL( &gl );
+		const FFResult r = plugin.ProcessOpenGL( &gl );
+		CheckHost();
+		DefaultState();
+		return r;
 	}
 };
 
@@ -491,6 +626,7 @@ struct Options
 	std::string dumpDir;
 	bool        hashOnly = false;
 	std::string scratch;
+	std::vector< HostMode > hosts{ HostMode::None };
 };
 
 void Bench( int W, int H, const Options& o )
@@ -515,6 +651,7 @@ void Bench( int W, int H, const Options& o )
 	glFinish();
 
 	const int nScen = ( o.dumpDir.empty() && !o.hashOnly ) ? 1 : 1 + o.scenarios;
+	for( HostMode host : o.hosts )
 	for( int s = 0; s < nScen; ++s )
 	{
 		g_fakeNs                  = 1000000000LL;// vsak scenarij od iste tocke
@@ -531,6 +668,9 @@ void Bench( int W, int H, const Options& o )
 		ApplyScenario( plugin, s );
 		Frame fr{ plugin, FindParam( plugin, "Step" ) };
 		fr.pressEvents = s > 0;
+		fr.W           = W;
+		fr.H           = H;
+		fr.host        = host;
 		for( int k = 0; k < 2; ++k )
 		{
 			fr.in[ k ]   = { static_cast< FFUInt32 >( W ), static_cast< FFUInt32 >( H ), static_cast< FFUInt32 >( W ), static_cast< FFUInt32 >( H ), k ? inB : inA };
@@ -547,7 +687,7 @@ void Bench( int W, int H, const Options& o )
 		{
 			double            lit  = 0.0;
 			std::uint64_t     hash = 0;
-			const std::string name = std::to_string( W ) + "x" + std::to_string( H ) + ( o.edge == 3 ? "_hidden" : o.edge == 2 ? "_edgept" : o.edge ? "_edge" : "" ) + "_s" + std::to_string( s ) + ( o.asFloat ? ".f32" : ".rgba" );
+			const std::string name = std::to_string( W ) + "x" + std::to_string( H ) + ( o.edge == 3 ? "_hidden" : o.edge == 2 ? "_edgept" : o.edge ? "_edge" : "" ) + HostModeName( host ) + "_s" + std::to_string( s ) + ( o.asFloat ? ".f32" : ".rgba" );
 			const std::string path = o.hashOnly ? std::string() : o.dumpDir + "/" + name;
 			// Zadnja slicica ogrevanja je sla v t1 (i = 11).
 			if( !Dump( path, W, H, o.asFloat, t1.fbo, &lit, &hash ) )
@@ -582,8 +722,8 @@ void Bench( int W, int H, const Options& o )
 			}
 			glDeleteQueries( o.frames, q.data() );
 			const double memAfter = FootprintMB();
-			std::printf( "%dx%d\t%zu slices\tGPU %7.3f ms\tCPU %7.3f ms\twall %7.3f ms\tfootprint +%.1f MB (proc %.1f MB)\n", W, H,
-			             wall.size(), Median( gpu ), Median( cpu ), Median( wall2 ), memAfter - memBefore, memAfter );
+			std::printf( "%dx%d%s\t%zu slices\tGPU %7.3f ms\tCPU %7.3f ms\twall %7.3f ms\tfootprint +%.1f MB (proc %.1f MB)\n", W, H,
+			             HostModeName( host ), wall.size(), Median( gpu ), Median( cpu ), Median( wall2 ), memAfter - memBefore, memAfter );
 		}
 		if( !ok )
 			Fail( "ProcessOpenGL " + std::to_string( W ) + "x" + std::to_string( H ) + " scenario " + std::to_string( s ) );
@@ -694,6 +834,26 @@ int main( int argc, char** argv )
 			o.edge = 2;
 		else if( a == "--hideall" )
 			o.edge = 3;
+		else if( a == "--host" && i + 1 < argc )
+		{
+			// Seznam nacinov, loceni z vejico; "none" = privzeto stanje.
+			o.hosts.clear();
+			std::string list = argv[ ++i ];
+			size_t      pos  = 0;
+			while( pos <= list.size() )
+			{
+				const size_t      end  = std::min( list.find( ',', pos ), list.size() );
+				const std::string item = list.substr( pos, end - pos );
+				HostMode          m    = HostMode::None;
+				if( item != "none" && !ParseHostMode( item, &m ) )
+				{
+					std::printf( "unknown --host mode '%s'\n", item.c_str() );
+					return 2;
+				}
+				o.hosts.push_back( m );
+				pos = end + 1;
+			}
+		}
 		else if( a == "-v" )
 			verbose = true;
 		else
